@@ -977,6 +977,18 @@ struct ChimiBindingCall {
   bool *held;
 };
 
+/* What the run takes from this file (chimi-runtime run.rs): the fiber stack
+   size, which is larger under AddressSanitizer, the hook that binds a carrier
+   thread, and the process kernel's scheduler hooks, null in a program without
+   processes so that it does not link them. */
+typedef struct {
+  size_t stack_bytes;
+  ChimiCarrierEnter carrier_enter;
+  ChimiMessageRelease release_message;
+  ChimiSpecContextRelease release_spec_context;
+  ChimiProcessDefectReport process_defect_report;
+} ChimiProgramHooks;
+
 /* The heap and value structs above are mirrored in Rust (chimi-runtime
    heap/layout.rs) for the allocator and collector moving there (CHI-305 step
    5). These asserts hold the C side to the mirror's numbers; the
@@ -1579,6 +1591,89 @@ _Static_assert(CHIMI_FIBER_CANCELLED == 3, "layout: CHIMI_FIBER_CANCELLED");
 _Static_assert(CHIMI_FIBER_DEFECTED == 4, "layout: CHIMI_FIBER_DEFECTED");
 _Static_assert(CHIMI_FIBER_PARKED == 1, "layout: CHIMI_FIBER_PARKED");
 _Static_assert(CHIMI_FIBER_STACK_OVERFLOW == 5, "layout: CHIMI_FIBER_STACK_OVERFLOW");
+_Static_assert(sizeof(ChimiSchedulerConfig) == 224, "layout: sizeof(ChimiSchedulerConfig)");
+_Static_assert(offsetof(ChimiSchedulerConfig, entry) == 0, "layout: offsetof(ChimiSchedulerConfig, entry)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->entry) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->entry)");
+_Static_assert(offsetof(ChimiSchedulerConfig, context) == 8, "layout: offsetof(ChimiSchedulerConfig, context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, stack_bytes) == 16, "layout: offsetof(ChimiSchedulerConfig, stack_bytes)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->stack_bytes) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->stack_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->stack_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->stack_bytes)");
+_Static_assert(offsetof(ChimiSchedulerConfig, trace_mode) == 24, "layout: offsetof(ChimiSchedulerConfig, trace_mode)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->trace_mode) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->trace_mode)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->trace_mode) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->trace_mode)");
+_Static_assert(offsetof(ChimiSchedulerConfig, clock_mode) == 28, "layout: offsetof(ChimiSchedulerConfig, clock_mode)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->clock_mode) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->clock_mode)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->clock_mode) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->clock_mode)");
+_Static_assert(offsetof(ChimiSchedulerConfig, trace_sink) == 32, "layout: offsetof(ChimiSchedulerConfig, trace_sink)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->trace_sink) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->trace_sink)");
+_Static_assert(offsetof(ChimiSchedulerConfig, trace_context) == 40, "layout: offsetof(ChimiSchedulerConfig, trace_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->trace_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->trace_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_message) == 48, "layout: offsetof(ChimiSchedulerConfig, release_message)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_message) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_message)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_spec_context) == 56, "layout: offsetof(ChimiSchedulerConfig, release_spec_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_spec_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_spec_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_context) == 64, "layout: offsetof(ChimiSchedulerConfig, release_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, deadlock_report) == 72, "layout: offsetof(ChimiSchedulerConfig, deadlock_report)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->deadlock_report) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->deadlock_report)");
+_Static_assert(offsetof(ChimiSchedulerConfig, deadlock_context) == 80, "layout: offsetof(ChimiSchedulerConfig, deadlock_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->deadlock_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->deadlock_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_task_value) == 88, "layout: offsetof(ChimiSchedulerConfig, release_task_value)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_task_value) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_task_value)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_channel_value) == 96, "layout: offsetof(ChimiSchedulerConfig, release_channel_value)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_channel_value) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_channel_value)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_task_context) == 104, "layout: offsetof(ChimiSchedulerConfig, release_task_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_task_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_task_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, capability_violation_report) == 112, "layout: offsetof(ChimiSchedulerConfig, capability_violation_report)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->capability_violation_report) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->capability_violation_report)");
+_Static_assert(offsetof(ChimiSchedulerConfig, capability_violation_context) == 120, "layout: offsetof(ChimiSchedulerConfig, capability_violation_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->capability_violation_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->capability_violation_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, process_defect_report) == 128, "layout: offsetof(ChimiSchedulerConfig, process_defect_report)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->process_defect_report) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->process_defect_report)");
+_Static_assert(offsetof(ChimiSchedulerConfig, process_defect_context) == 136, "layout: offsetof(ChimiSchedulerConfig, process_defect_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->process_defect_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->process_defect_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, signal) == 144, "layout: offsetof(ChimiSchedulerConfig, signal)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->signal) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->signal)");
+_Static_assert(offsetof(ChimiSchedulerConfig, signal_fd) == 152, "layout: offsetof(ChimiSchedulerConfig, signal_fd)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->signal_fd) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->signal_fd)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->signal_fd) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->signal_fd)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_signal) == 156, "layout: offsetof(ChimiSchedulerConfig, injected_signal)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_signal) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_signal)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_signal_at) == 160, "layout: offsetof(ChimiSchedulerConfig, injected_signal_at)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_signal_at) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_signal_at)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal_at) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal_at)");
+_Static_assert(offsetof(ChimiSchedulerConfig, copy_channel_value) == 168, "layout: offsetof(ChimiSchedulerConfig, copy_channel_value)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->copy_channel_value) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->copy_channel_value)");
+_Static_assert(offsetof(ChimiSchedulerConfig, user_signals) == 176, "layout: offsetof(ChimiSchedulerConfig, user_signals)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->user_signals) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->user_signals)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_user_signals) == 184, "layout: offsetof(ChimiSchedulerConfig, injected_user_signals)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_user_signals) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_user_signals)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_user_signal_count) == 192, "layout: offsetof(ChimiSchedulerConfig, injected_user_signal_count)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_user_signal_count) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_user_signal_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_user_signal_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_user_signal_count)");
+_Static_assert(offsetof(ChimiSchedulerConfig, carriers) == 200, "layout: offsetof(ChimiSchedulerConfig, carriers)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carriers) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->carriers)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->carriers) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->carriers)");
+_Static_assert(offsetof(ChimiSchedulerConfig, carrier_enter) == 208, "layout: offsetof(ChimiSchedulerConfig, carrier_enter)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_enter) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_enter)");
+_Static_assert(offsetof(ChimiSchedulerConfig, carrier_context) == 216, "layout: offsetof(ChimiSchedulerConfig, carrier_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_context)");
+_Static_assert(CHIMI_SCHEDULER_CLOCK_REAL == 0, "layout: CHIMI_SCHEDULER_CLOCK_REAL");
+_Static_assert(CHIMI_SCHEDULER_CLOCK_VIRTUAL == 1, "layout: CHIMI_SCHEDULER_CLOCK_VIRTUAL");
+_Static_assert(sizeof(ChimiProgramHooks) == 40, "layout: sizeof(ChimiProgramHooks)");
+_Static_assert(offsetof(ChimiProgramHooks, stack_bytes) == 0, "layout: offsetof(ChimiProgramHooks, stack_bytes)");
+_Static_assert(sizeof(((ChimiProgramHooks *)0)->stack_bytes) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->stack_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProgramHooks *)0)->stack_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProgramHooks *)0)->stack_bytes)");
+_Static_assert(offsetof(ChimiProgramHooks, carrier_enter) == 8, "layout: offsetof(ChimiProgramHooks, carrier_enter)");
+_Static_assert(sizeof(((ChimiProgramHooks *)0)->carrier_enter) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->carrier_enter)");
+_Static_assert(offsetof(ChimiProgramHooks, release_message) == 16, "layout: offsetof(ChimiProgramHooks, release_message)");
+_Static_assert(sizeof(((ChimiProgramHooks *)0)->release_message) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->release_message)");
+_Static_assert(offsetof(ChimiProgramHooks, release_spec_context) == 24, "layout: offsetof(ChimiProgramHooks, release_spec_context)");
+_Static_assert(sizeof(((ChimiProgramHooks *)0)->release_spec_context) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->release_spec_context)");
+_Static_assert(offsetof(ChimiProgramHooks, process_defect_report) == 32, "layout: offsetof(ChimiProgramHooks, process_defect_report)");
+_Static_assert(sizeof(((ChimiProgramHooks *)0)->process_defect_report) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->process_defect_report)");
 _Static_assert(sizeof(ChimiSchedulerOutcome) == 32, "layout: sizeof(ChimiSchedulerOutcome)");
 _Static_assert(offsetof(ChimiSchedulerOutcome, state) == 0, "layout: offsetof(ChimiSchedulerOutcome, state)");
 _Static_assert(sizeof(((ChimiSchedulerOutcome *)0)->state) == 4, "layout: sizeof(((ChimiSchedulerOutcome *)0)->state)");
@@ -3159,13 +3254,10 @@ ChimiControl *chimi_runtime_invoke_native_v1(ChimiRuntime *runtime, ChimiCallabl
 
 /* Tasks' and incarnations' fiber entries, their result words and the
    scheduler's release hooks are Rust (intrinsics/task_entry.rs), as is the
-   root task's outcome. */
+   root task's outcome; the run hands the scheduler all but the process
+   kernel's (program_hooks below). */
 ChimiFiberResult chimi_runtime_task_entry_v1(void *raw_context);
 ChimiFiberResult chimi_runtime_process_entry_v1(void *raw_context);
-void chimi_runtime_release_task_word_v1(void *context, int64_t word);
-void chimi_runtime_release_channel_word_v1(void *context, int64_t word);
-int64_t chimi_runtime_copy_channel_word_v1(void *context, int64_t word);
-void chimi_runtime_release_task_context_v1(void *context, void *raw);
 void chimi_runtime_release_spec_context_v1(void *context, void *raw);
 void chimi_runtime_release_message_v1(void *context, uint64_t message);
 
@@ -3328,17 +3420,11 @@ static ChimiControl *invoke_intrinsic(ChimiRuntime *runtime, uint32_t intrinsic,
 void chimi_runtime_decode_constants_v1(void);
 static void decode_constants(void) { chimi_runtime_decode_constants_v1(); }
 
-/* The scheduler's capability-violation, deadlock and process-defect reports,
-   in scheduler_reports.rs. */
-void chimi_runtime_record_capability_violation_v1(void *context, const ChimiCapabilityViolation *violation);
-void chimi_runtime_record_deadlock_v1(void *context, const ChimiDeadlockWaiter *waiters, size_t count);
+/* The scheduler's process-defect report, in scheduler_reports.rs. */
 void chimi_runtime_record_process_defect_v1(void *context, const ChimiProcessTermination *termination);
 
 /* The signal handlers and std/signal are Rust (intrinsics/signals.rs). */
 extern bool chimi_runtime_install_stop_signals_v1(ChimiRuntime *runtime);
-extern int32_t *chimi_runtime_stop_signal_v1(void);
-extern int chimi_runtime_signal_fd_v1(void);
-extern uint32_t *chimi_runtime_user_signals_v1(void);
 extern _Noreturn void chimi_runtime_end_by_signal_v1(int number);
 
 /* Opens the telemetry, outcome, log and metrics files; 0, or the exit status
@@ -3351,73 +3437,29 @@ int32_t chimi_runtime_parse_runner_v1(ChimiRuntime *runtime, int32_t argc, const
                                       ChimiRunnerOptions *options);
 int32_t chimi_runtime_check_report_paths_v1(const ChimiRuntime *runtime, const ChimiRunnerOptions *options);
 
-/* Runs the root task under the scheduler `config`, and gives the control the
-   program ends with (intrinsics/task_entry.rs). */
-ChimiControl *chimi_runtime_run_root_v1(ChimiRuntime *runtime, const ChimiSchedulerConfig *config);
-
 /* Finds the entry function: the selected test's, or the one whose body is
    `entry`; 0, or the exit status (startup.rs). */
 int32_t chimi_runtime_program_entry_v1(ChimiRuntime *runtime, ChimiNodeFn entry, const ChimiRunnerOptions *options,
                                        int32_t argc, const ChimiFunction **function);
 
 /* Runs the program from its entry function and gives the exit status: the
-   benchmark repeats or the one run, its reports and its outcome (run.rs).
-   `execute` runs the entry once. */
+   benchmark repeats or the one run, under the scheduler when the program
+   needs one, its reports and its outcome (run.rs). */
 int32_t chimi_runtime_run_program_v1(ChimiRuntime *runtime, ChimiNodeFn entry, const ChimiFunction *function,
                                      const ChimiRunnerOptions *options, int32_t argc, const char **argv,
-                                     bool process_kernel,
-                                     ChimiControl *(*execute)(ChimiRuntime *, ChimiNodeFn, ChimiEnvironment *),
-                                     FILE *out, FILE *err);
+                                     bool process_kernel, const ChimiProgramHooks *hooks, FILE *out, FILE *err);
 
-static ChimiControl *execute_program_entry(ChimiRuntime *runtime, ChimiNodeFn entry,
-                                           ChimiEnvironment *environment) {
-  if (!CHIMI_REQUIRES_SCHEDULER) return entry(runtime, environment, 1);
-  ChimiTaskContext context = {
-    .runtime = runtime,
-    .environment = environment,
-    .entry = entry,
-    .span = 1,
-  };
-  ChimiSchedulerConfig config = {
-    .entry = chimi_runtime_task_entry_v1,
-    .context = &context,
-    /* Every task and incarnation gets a guarded 1 MiB stack. Pages are touched on
-       use, so a parked fiber's resident cost follows its deepest call. */
-    .stack_bytes = CHIMI_FIBER_STACK_BYTES,
-    .trace_mode = runtime->silent ? 0 : (runtime->full_trace ? 2 : 1),
-    .clock_mode = runtime->virtual_clock ? CHIMI_SCHEDULER_CLOCK_VIRTUAL : CHIMI_SCHEDULER_CLOCK_REAL,
-    .trace_sink = chimi_trace_scheduler_event_v1,
-    .trace_context = runtime,
-    .release_context = runtime,
-    .deadlock_report = chimi_runtime_record_deadlock_v1,
-    .deadlock_context = runtime,
-    .capability_violation_report = chimi_runtime_record_capability_violation_v1,
-    .capability_violation_context = runtime,
+static const ChimiProgramHooks program_hooks = {
+  /* Every task and incarnation gets a guarded stack. Pages are touched on
+     use, so a parked fiber's resident cost follows its deepest call. */
+  .stack_bytes = CHIMI_FIBER_STACK_BYTES,
+  .carrier_enter = enter_carrier_thread,
 #if CHIMI_PROCESS_KERNEL
-    .process_defect_report = chimi_runtime_record_process_defect_v1,
-    .process_defect_context = runtime,
+  .release_message = chimi_runtime_release_message_v1,
+  .release_spec_context = chimi_runtime_release_spec_context_v1,
+  .process_defect_report = chimi_runtime_record_process_defect_v1,
 #endif
-    .release_task_value = chimi_runtime_release_task_word_v1,
-    .release_channel_value = chimi_runtime_release_channel_word_v1,
-    .copy_channel_value = chimi_runtime_copy_channel_word_v1,
-    .release_task_context = chimi_runtime_release_task_context_v1,
-#if CHIMI_PROCESS_KERNEL
-    .release_message = chimi_runtime_release_message_v1,
-    .release_spec_context = chimi_runtime_release_spec_context_v1,
-#endif
-    .signal = chimi_runtime_stop_signal_v1(),
-    .signal_fd = chimi_runtime_signal_fd_v1(),
-    .injected_signal = runtime->injected_signal,
-    .injected_signal_at = runtime->injected_signal_at,
-    .user_signals = chimi_runtime_user_signals_v1(),
-    .injected_user_signals = runtime->injected_user_signals,
-    .injected_user_signal_count = runtime->injected_user_signal_count,
-    .carriers = runtime->carriers,
-    .carrier_enter = enter_carrier_thread,
-  };
-  chimi_runtime_reset_counted_handles_v1();
-  return chimi_runtime_run_root_v1(runtime, &config);
-}
+};
 
 int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
   /* A fatal runtime error exits from wherever it is; queued console lines still
@@ -3469,5 +3511,5 @@ int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
     runtime_exit(70);
   }
   return chimi_runtime_run_program_v1(&runtime, entry, entry_function, &options, argc, argv, CHIMI_PROCESS_KERNEL,
-                                      execute_program_entry, stdout, stderr);
+                                      &program_hooks, stdout, stderr);
 }

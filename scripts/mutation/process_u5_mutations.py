@@ -59,7 +59,8 @@ STACK_TEST = "native_process_stack_depth_and_named_defects"
 
 SEND_COPY = "        let mut carried = Carried::of((*message).roots[0]);"
 SEND_FREE = "        if request.status != Scheduler::RESPONSE_OK {\n            free_fragment(message);\n        }"
-TRACE_MODE = ".trace_mode = runtime->silent ? 0 : (runtime->full_trace ? 2 : 1),"
+TRACE_MODE = "        trace_mode: if settings.silent { 0 } else if settings.full_trace { 2 } else { 1 },"
+RUN = "../../runtime/chimi-runtime/src/run.rs"
 
 MUTATIONS = [
     # Messages cross as copies made in the sender's heap.
@@ -125,12 +126,12 @@ MUTATIONS = [
         [TRANSCRIPT, "has no name", "has name"], [(
             "                (*value).payload.address.target = u64::from(symbol_index) + 1;",
             "                (*value).payload.address.target = u64::from(symbol_index);")]),
-    lab("boundaries mode runs the scheduler in full mode", RUNTIME, "OB02",
+    lab("boundaries mode runs the scheduler in full mode", RUN, "OB02",
         ["expected.transcript (boundaries)"], [(
-            TRACE_MODE, ".trace_mode = runtime->silent ? 0 : 2,")]),
-    lab("trace off still traces the scheduler", RUNTIME, "OB01",
+            TRACE_MODE, "        trace_mode: if settings.silent { 0 } else { 2 },")]),
+    lab("trace off still traces the scheduler", RUN, "OB01",
         ["wrote telemetry under --trace=off", "trace_events_constructed is not 0"], [(
-            TRACE_MODE, ".trace_mode = runtime->silent ? 1 : (runtime->full_trace ? 2 : 1),")]),
+            TRACE_MODE, "        trace_mode: if settings.silent { 1 } else if settings.full_trace { 2 } else { 1 },")]),
     # MF06: only process programs link the process kernel.
     lab("every program links the process kernel", NATIVE, "MF06",
         ["defines `chimi_rt_process_entry`"], [(

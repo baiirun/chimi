@@ -24,3 +24,10 @@ KILLED       no upper bound [carriers] (105s)
 KILLED       trailing text is accepted [carriers] (97s)
 KILLED       a leading sign or space is accepted [carriers] (100s)
 # result: every mutant killed
+
+# mutation run at 13066ace2c81878cdcec457543e03cef82d0184a
+# carrier_flag_mutations.py: 2 mutants against compiler/chimi
+BASELINE ok  [carriers] (223s)
+KILLED       the count never reaches the scheduler [carriers] (143s)
+KILLED       carrier threads are not bound [carriers] (102s)
+# result: every mutant killed

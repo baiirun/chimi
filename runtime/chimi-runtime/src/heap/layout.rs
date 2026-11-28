@@ -614,6 +614,62 @@ impl FiberResult {
     pub const PROCESS_END_FAILED: i64 = 1;
 }
 
+/// `ChimiSchedulerConfig` (chimi_fiber.h): the arguments of
+/// `chimi_scheduler_run`. The hooks are C function pointers, kept untyped
+/// here since only the scheduler calls them; null means none.
+#[repr(C)]
+pub struct SchedulerConfig {
+    pub entry: *const c_void,
+    pub context: *mut c_void,
+    pub stack_bytes: usize,
+    pub trace_mode: u32,
+    pub clock_mode: u32,
+    pub trace_sink: *const c_void,
+    pub trace_context: *mut c_void,
+    pub release_message: *const c_void,
+    pub release_spec_context: *const c_void,
+    pub release_context: *mut c_void,
+    pub deadlock_report: *const c_void,
+    pub deadlock_context: *mut c_void,
+    pub release_task_value: *const c_void,
+    pub release_channel_value: *const c_void,
+    pub release_task_context: *const c_void,
+    pub capability_violation_report: *const c_void,
+    pub capability_violation_context: *mut c_void,
+    pub process_defect_report: *const c_void,
+    pub process_defect_context: *mut c_void,
+    pub signal: *mut i32,
+    pub signal_fd: i32,
+    pub injected_signal: i32,
+    pub injected_signal_at: i64,
+    pub copy_channel_value: *const c_void,
+    pub user_signals: *mut u32,
+    pub injected_user_signals: *const InjectedSignal,
+    pub injected_user_signal_count: usize,
+    pub carriers: u32,
+    pub carrier_enter: *const c_void,
+    pub carrier_context: *mut c_void,
+}
+
+impl SchedulerConfig {
+    pub const CLOCK_REAL: u32 = 0;
+    pub const CLOCK_VIRTUAL: u32 = 1;
+}
+
+/// `ChimiProgramHooks` (runtime.c): what the run takes from the C side of
+/// the runtime. The process kernel's hooks are null in a program without
+/// processes, so that program does not link them.
+#[repr(C)]
+pub struct ProgramHooks {
+    /// Every scheduler fiber's stack: larger under AddressSanitizer.
+    pub stack_bytes: usize,
+    /// Binds a carrier thread the scheduler starts (`ChimiCarrierEnter`).
+    pub carrier_enter: *const c_void,
+    pub release_message: *const c_void,
+    pub release_spec_context: *const c_void,
+    pub process_defect_report: *const c_void,
+}
+
 /// `ChimiSchedulerOutcome` (chimi_fiber.h): how the root task ended, with
 /// its result word or defect code and the task a defect came from.
 #[repr(C)]
@@ -1894,6 +1950,45 @@ pub const LAYOUT: &[Fact] = facts! {
     constant("CHIMI_FIBER_DEFECTED" FiberResult::DEFECTED)
     constant("CHIMI_FIBER_PARKED" FiberResult::PARKED)
     constant("CHIMI_FIBER_STACK_OVERFLOW" FiberResult::STACK_OVERFLOW)
+    size("ChimiSchedulerConfig" SchedulerConfig)
+    field("ChimiSchedulerConfig" SchedulerConfig, "entry", entry)
+    field("ChimiSchedulerConfig" SchedulerConfig, "context", context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "stack_bytes", stack_bytes)
+    field("ChimiSchedulerConfig" SchedulerConfig, "trace_mode", trace_mode)
+    field("ChimiSchedulerConfig" SchedulerConfig, "clock_mode", clock_mode)
+    field("ChimiSchedulerConfig" SchedulerConfig, "trace_sink", trace_sink)
+    field("ChimiSchedulerConfig" SchedulerConfig, "trace_context", trace_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_message", release_message)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_spec_context", release_spec_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_context", release_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "deadlock_report", deadlock_report)
+    field("ChimiSchedulerConfig" SchedulerConfig, "deadlock_context", deadlock_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_task_value", release_task_value)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_channel_value", release_channel_value)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_task_context", release_task_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "capability_violation_report", capability_violation_report)
+    field("ChimiSchedulerConfig" SchedulerConfig, "capability_violation_context", capability_violation_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "process_defect_report", process_defect_report)
+    field("ChimiSchedulerConfig" SchedulerConfig, "process_defect_context", process_defect_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "signal", signal)
+    field("ChimiSchedulerConfig" SchedulerConfig, "signal_fd", signal_fd)
+    field("ChimiSchedulerConfig" SchedulerConfig, "injected_signal", injected_signal)
+    field("ChimiSchedulerConfig" SchedulerConfig, "injected_signal_at", injected_signal_at)
+    field("ChimiSchedulerConfig" SchedulerConfig, "copy_channel_value", copy_channel_value)
+    field("ChimiSchedulerConfig" SchedulerConfig, "user_signals", user_signals)
+    field("ChimiSchedulerConfig" SchedulerConfig, "injected_user_signals", injected_user_signals)
+    field("ChimiSchedulerConfig" SchedulerConfig, "injected_user_signal_count", injected_user_signal_count)
+    field("ChimiSchedulerConfig" SchedulerConfig, "carriers", carriers)
+    field("ChimiSchedulerConfig" SchedulerConfig, "carrier_enter", carrier_enter)
+    field("ChimiSchedulerConfig" SchedulerConfig, "carrier_context", carrier_context)
+    constant("CHIMI_SCHEDULER_CLOCK_REAL" SchedulerConfig::CLOCK_REAL)
+    constant("CHIMI_SCHEDULER_CLOCK_VIRTUAL" SchedulerConfig::CLOCK_VIRTUAL)
+    size("ChimiProgramHooks" ProgramHooks)
+    field("ChimiProgramHooks" ProgramHooks, "stack_bytes", stack_bytes)
+    field("ChimiProgramHooks" ProgramHooks, "carrier_enter", carrier_enter)
+    field("ChimiProgramHooks" ProgramHooks, "release_message", release_message)
+    field("ChimiProgramHooks" ProgramHooks, "release_spec_context", release_spec_context)
+    field("ChimiProgramHooks" ProgramHooks, "process_defect_report", process_defect_report)
     size("ChimiSchedulerOutcome" SchedulerOutcome)
     field("ChimiSchedulerOutcome" SchedulerOutcome, "state", state)
     field("ChimiSchedulerOutcome" SchedulerOutcome, "value", value)

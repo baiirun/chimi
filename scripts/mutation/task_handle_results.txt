@@ -8,3 +8,9 @@ KILLED       a dead task handle in a loop pass is not dropped [task_release] (73
 KILLED       the scheduler ignores a task release [task_release] (71s)
 KILLED       the memory report omits the task peak [task_release] (74s)
 # result: every mutant killed
+
+# mutation run at 6133537f0004384ad056696c0e45c453b38d6a62
+# task_handle_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [cli -- native_cancelling_a_child_before_it_runs_frees_its_captures] (168s)
+KILLED       an unrun child's captures are never released [cli -- native_cancelling_a_child_before_it_runs_frees_its_captures] (60s)
+# result: every mutant killed

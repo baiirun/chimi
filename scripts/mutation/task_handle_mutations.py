@@ -33,6 +33,11 @@ MUTATIONS = [
                  "                        != crate::heap::layout::ValueKind::TASK\n"
                  "                {\n")],
          targets=["task_release"], filter=""),
+    dict(name="an unrun child's captures are never released",
+         file="../../runtime/chimi-runtime/src/run.rs",
+         edits=[("        release_task_context: chimi_runtime_release_task_context_v1 as *const c_void,\n",
+                 "        release_task_context: ptr::null(),\n")],
+         targets=["cli"], filter="native_cancelling_a_child_before_it_runs_frees_its_captures"),
     dict(name="the scheduler ignores a task release", file="../../runtime/chimi-fiber/src/scheduler.rs",
          edits=[("                    let _ = self.release_task(TaskId(id));",
                  "                    let _ = id;")],

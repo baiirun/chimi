@@ -2,31 +2,37 @@
 //! files and found the entry function (CHI-305 step 5, phase 8): the entry's
 //! environment and application arguments, the computation's telemetry
 //! events, the benchmark repeats, the reports written when the program
-//! ends, and its exit status. runtime.c's `chimi_rt_main` calls
-//! [`chimi_runtime_run_program_v1`] last, and still builds the scheduler's
-//! configuration for each execution of the entry.
+//! ends, and its exit status, and the scheduler's configuration for each
+//! execution of the entry. runtime.c's `chimi_rt_main` calls
+//! [`chimi_runtime_run_program_v1`] last, with the few hooks only C can
+//! supply ([`ProgramHooks`]).
 
 use core::ffi::{c_char, c_void};
+use core::ptr;
 use core::sync::atomic::Ordering::Relaxed;
 
 use crate::carriers::chimi_runtime_carrier_at;
 use crate::eval::slot;
 use crate::heap::allocator::carrier_count;
-use crate::heap::layout::{Control, Environment, Function, Runtime, RunnerOptions, Value};
+use crate::counted_handles::chimi_runtime_reset_counted_handles_v1;
+use crate::heap::layout::{ProgramHooks, SchedulerConfig, TaskContext, Control, Environment, Function, Runtime, RunnerOptions, Value};
 use crate::heap::list;
 use crate::heap::values::{new_environment, new_value_slots, text_value};
 use crate::intrinsics::binding_calls::chimi_runtime_release_binding_handles_v1;
 use crate::intrinsics::console_io::{chimi_runtime_console_drain_v1, chimi_runtime_console_set_v1};
 use crate::intrinsics::metrics_host::{chimi_runtime_metrics_document_v1, chimi_runtime_metrics_started_v1};
+use crate::intrinsics::signals::{chimi_runtime_signal_fd_v1, chimi_runtime_stop_signal_v1, chimi_runtime_user_signals_v1};
+use crate::intrinsics::task_entry::{
+    chimi_runtime_copy_channel_word_v1, chimi_runtime_release_channel_word_v1, chimi_runtime_release_task_context_v1,
+    chimi_runtime_release_task_word_v1, chimi_runtime_run_root_v1, chimi_runtime_task_entry_v1,
+};
 use crate::outcome::chimi_runtime_print_outcome_v1;
+use crate::scheduler;
+use crate::scheduler_reports::{chimi_runtime_record_capability_violation_v1, chimi_runtime_record_deadlock_v1};
 use crate::reports::{chimi_runtime_write_memory_report_v1, chimi_runtime_write_profile_v1, close_output};
 use crate::startup::{NodeFn, chimi_runtime_exit_status_v1};
-use crate::telemetry::{chimi_trace_event_v1, unsigned_spelling};
+use crate::telemetry::{chimi_trace_event_v1, chimi_trace_scheduler_event_v1, unsigned_spelling};
 use crate::text_abi::chimi_text_release_v1;
-
-/// Runs `entry` once in `environment`, under the scheduler when the program
-/// needs one (runtime.c's `execute_program_entry`).
-type ExecuteEntry = unsafe extern "C" fn(*mut Runtime, NodeFn, *mut Environment) -> *mut Control;
 
 unsafe extern "C" {
     static CHIMI_IDS: [u32; 0];
@@ -51,8 +57,9 @@ const SOFTWARE: i32 = 70;
 /// Runs on the host thread with no task running, after
 /// `chimi_runtime_open_reports_v1`; `function` is the entry function
 /// `chimi_runtime_program_entry_v1` found, `argv` holds `argc` C strings,
-/// a single run's stop signals are installed, and `stdout` and `stderr` are
-/// the C streams.
+/// a single run's stop signals are installed, `stdout` and `stderr` are
+/// the C streams, and `hooks` is live, with each hook null or of the
+/// `ChimiSchedulerConfig` type of the same name.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn chimi_runtime_run_program_v1(
@@ -63,7 +70,7 @@ pub unsafe extern "C" fn chimi_runtime_run_program_v1(
     argc: i32,
     argv: *const *const c_char,
     process_kernel: bool,
-    execute: ExecuteEntry,
+    hooks: *const ProgramHooks,
     stdout: *mut libc::FILE,
     stderr: *mut libc::FILE,
 ) -> i32 {
@@ -73,11 +80,11 @@ pub unsafe extern "C" fn chimi_runtime_run_program_v1(
         let function = &*function;
         let arguments = Arguments { count: argc - options.first_argument, values: argv.add(options.first_argument as usize) };
         if options.benchmark_repeats > 0 {
-            return benchmark(runtime, entry, function, options, arguments, process_kernel, execute, stderr);
+            return benchmark(runtime, entry, function, options, arguments, process_kernel, &*hooks, stderr);
         }
         (*runtime).start_unix_ns = start_unix_nanos(runtime);
         chimi_runtime_metrics_started_v1((*runtime).start_unix_ns);
-        let control = run_entry(runtime, entry, function, arguments, execute);
+        let control = run_entry(runtime, entry, function, arguments, &*hooks);
         // A log line already went out whole; a failed close loses nothing
         // the program could act on.
         if !(*runtime).log_file.is_null() {
@@ -121,7 +128,7 @@ unsafe fn benchmark(
     options: &RunnerOptions,
     arguments: Arguments,
     process_kernel: bool,
-    execute: ExecuteEntry,
+    hooks: &ProgramHooks,
     stderr: *mut libc::FILE,
 ) -> i32 {
     // SAFETY: the caller's contract.
@@ -141,7 +148,7 @@ unsafe fn benchmark(
                 metrics_started = (*runtime).start_unix_ns;
                 chimi_runtime_metrics_started_v1(metrics_started);
             }
-            let control = run_entry(runtime, entry, function, arguments, execute);
+            let control = run_entry(runtime, entry, function, arguments, hooks);
             if control.is_null() {
                 return SOFTWARE;
             }
@@ -177,7 +184,7 @@ unsafe fn run_entry(
     entry: NodeFn,
     function: &Function,
     arguments: Arguments,
-    execute: ExecuteEntry,
+    hooks: &ProgramHooks,
 ) -> *mut Control {
     // SAFETY: the caller's contract.
     unsafe {
@@ -190,13 +197,72 @@ unsafe fn run_entry(
         let control = if (*runtime).cancel != 0 {
             crate::eval::cancelled()
         } else {
-            execute(runtime, entry, environment)
+            execute(runtime, entry, environment, hooks)
         };
         // Lines whose writers were cancelled while they waited (CHI-266).
         chimi_runtime_console_drain_v1();
         chimi_runtime_release_binding_handles_v1();
         control
     }
+}
+
+/// Runs `entry` once in `environment`, under the scheduler when the program
+/// needs one, as the root task of a new scheduler run.
+///
+/// # Safety
+/// As for [`run_entry`]; `environment` is the entry's.
+unsafe fn execute(runtime: *mut Runtime, entry: NodeFn, environment: *mut Environment, hooks: &ProgramHooks) -> *mut Control {
+    if !scheduler::requires_scheduler() {
+        // SAFETY: the caller's contract.
+        return unsafe { entry(runtime, environment, 1) };
+    }
+    let mut context = TaskContext {
+        runtime,
+        environment,
+        entry: entry as *const c_void,
+        captures: ptr::null_mut(),
+        span: 1,
+        parent: 0,
+    };
+    // SAFETY: the caller's contract.
+    let settings = unsafe { &*runtime };
+    let shared = runtime.cast::<c_void>();
+    let config = SchedulerConfig {
+        entry: chimi_runtime_task_entry_v1 as *const c_void,
+        context: (&raw mut context).cast(),
+        stack_bytes: hooks.stack_bytes,
+        trace_mode: if settings.silent { 0 } else if settings.full_trace { 2 } else { 1 },
+        clock_mode: if settings.virtual_clock { SchedulerConfig::CLOCK_VIRTUAL } else { SchedulerConfig::CLOCK_REAL },
+        trace_sink: chimi_trace_scheduler_event_v1 as *const c_void,
+        trace_context: shared,
+        release_message: hooks.release_message,
+        release_spec_context: hooks.release_spec_context,
+        release_context: shared,
+        deadlock_report: chimi_runtime_record_deadlock_v1 as *const c_void,
+        deadlock_context: shared,
+        release_task_value: chimi_runtime_release_task_word_v1 as *const c_void,
+        release_channel_value: chimi_runtime_release_channel_word_v1 as *const c_void,
+        release_task_context: chimi_runtime_release_task_context_v1 as *const c_void,
+        capability_violation_report: chimi_runtime_record_capability_violation_v1 as *const c_void,
+        capability_violation_context: shared,
+        process_defect_report: hooks.process_defect_report,
+        process_defect_context: if hooks.process_defect_report.is_null() { ptr::null_mut() } else { shared },
+        signal: chimi_runtime_stop_signal_v1(),
+        signal_fd: chimi_runtime_signal_fd_v1(),
+        injected_signal: settings.injected_signal,
+        injected_signal_at: settings.injected_signal_at,
+        copy_channel_value: chimi_runtime_copy_channel_word_v1 as *const c_void,
+        user_signals: chimi_runtime_user_signals_v1(),
+        injected_user_signals: settings.injected_user_signals.as_ptr(),
+        injected_user_signal_count: settings.injected_user_signal_count,
+        carriers: settings.carriers,
+        carrier_enter: hooks.carrier_enter,
+        carrier_context: ptr::null_mut(),
+    };
+    chimi_runtime_reset_counted_handles_v1();
+    // SAFETY: the caller's contract; the configuration's root context is
+    // `context`, live until the run returns.
+    unsafe { chimi_runtime_run_root_v1(runtime, (&raw const config).cast()) }
 }
 
 /// The application arguments as the entry's `List<Text>`.

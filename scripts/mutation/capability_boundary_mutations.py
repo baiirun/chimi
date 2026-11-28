@@ -55,9 +55,9 @@ MUTATIONS = [
     ),
     dict(
         name="a capability violation is not reported to the host",
-        file=RUNTIME_C,
-        edits=[("    .capability_violation_report = chimi_runtime_record_capability_violation_v1,\n",
-                "    .capability_violation_report = NULL,\n")],
+        file="../../runtime/chimi-runtime/src/run.rs",
+        edits=[("        capability_violation_report: chimi_runtime_record_capability_violation_v1 as *const c_void,\n",
+                "        capability_violation_report: ptr::null(),\n")],
         targets=["cli"], filter=BACKSTOP,
     ),
     dict(
