@@ -196,8 +196,8 @@ pub(crate) unsafe fn task_reply(raw: i64) -> *mut Control {
 }
 
 /// Runs the program's root task under the scheduler, and gives the control
-/// the program ends with. runtime.c builds `config`, a `ChimiSchedulerConfig`,
-/// because some of its hooks exist only in a process-kernel build.
+/// the program ends with; `config` is the `ChimiSchedulerConfig` that
+/// run.rs builds for each execution of the entry.
 ///
 /// # Safety
 /// Runs on the host thread with no task running; `config` is a live

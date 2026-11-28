@@ -11,3 +11,11 @@ KILLED       a body's defect message is dropped [cli -- native_process_stack_dep
 BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario MB06 --through U5] (159s)
 KILLED       MB06: discarded messages are never freed [cargo run --quiet --bin chimi-process-lab -- --scenario MB06 --through U5] (54s)
 # result: every mutant killed
+
+# mutation run at 13066ace2c81878cdcec457543e03cef82d0184a
+# process_u5_mutations.py: 2 mutants against compiler/chimi
+BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario OB02 --through U5] (157s)
+BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario OB01 --through U5] (1s)
+KILLED       OB02: boundaries mode runs the scheduler in full mode [cargo run --quiet --bin chimi-process-lab -- --scenario OB02 --through U5] (56s)
+KILLED       OB01: trace off still traces the scheduler [cargo run --quiet --bin chimi-process-lab -- --scenario OB01 --through U5] (56s)
+# result: every mutant killed

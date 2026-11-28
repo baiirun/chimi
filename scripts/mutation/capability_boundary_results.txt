@@ -42,3 +42,9 @@ KILLED       the report names task 0 instead of saying the owner ended [cli -- n
 KILLED       a stale copy at its owner names the owner as another task [cli -- native_backstop_] (66s)
 KILLED       a failed transfer is reported as a use [cli -- native_backstop_] (66s)
 # result: every mutant killed
+
+# mutation run at 13066ace2c81878cdcec457543e03cef82d0184a
+# capability_boundary_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [cli -- native_backstop_] (174s)
+KILLED       a capability violation is not reported to the host [cli -- native_backstop_] (61s)
+# result: every mutant killed

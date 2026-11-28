@@ -77,10 +77,10 @@ MUTATIONS = [
             "    LAST_RUN_MEMBERSHIPS.store(scheduler.process_metrics().memberships, Ordering::Relaxed);\n",
             "    LAST_RUN_MEMBERSHIPS.store(usize::MAX, Ordering::Relaxed);\n")]),
     # Gates.
-    lab("trace-off runs give the scheduler a trace mode", RUNTIME, "PG10",
+    lab("trace-off runs give the scheduler a trace mode", "../../runtime/chimi-runtime/src/run.rs", "PG10",
         ["pg10_trace_off_events"], [(
-            ".trace_mode = runtime->silent ? 0 : (runtime->full_trace ? 2 : 1),",
-            ".trace_mode = runtime->silent ? 1 : (runtime->full_trace ? 2 : 1),")]),
+            "        trace_mode: if settings.silent { 0 } else if settings.full_trace { 2 } else { 1 },",
+            "        trace_mode: if settings.silent { 1 } else if settings.full_trace { 2 } else { 1 },")]),
     lab("each restart waits 1 ms of real time", KERNEL, "PG03",
         ["pg03_us_per_restart"], [(
             "        supervision.restart_times.push_back(now);\n",

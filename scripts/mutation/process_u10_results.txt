@@ -3,3 +3,9 @@
 BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario MF02 --through U10] (158s)
 KILLED       MF02: an ended incarnation keeps its heap [cargo run --quiet --bin chimi-process-lab -- --scenario MF02 --through U10] (54s)
 # result: every mutant killed
+
+# mutation run at 13066ace2c81878cdcec457543e03cef82d0184a
+# process_u10_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario PG10 --through U10] (164s)
+KILLED       PG10: trace-off runs give the scheduler a trace mode [cargo run --quiet --bin chimi-process-lab -- --scenario PG10 --through U10] (62s)
+# result: every mutant killed

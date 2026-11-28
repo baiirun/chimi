@@ -67,7 +67,8 @@ ESCALATION_OUTCOME = """        if defected && code == SchedulerOutcome::DEFECT_
             return defect(c"Supervisor.RestartLimitExceeded", -1);
         }
 """
-CLOCK_MODE = ".clock_mode = runtime->virtual_clock ? CHIMI_SCHEDULER_CLOCK_VIRTUAL : CHIMI_SCHEDULER_CLOCK_REAL,"
+CLOCK_MODE = "        clock_mode: if settings.virtual_clock { SchedulerConfig::CLOCK_VIRTUAL } else { SchedulerConfig::CLOCK_REAL },"
+RUN = "../../runtime/chimi-runtime/src/run.rs"
 
 MUTATIONS = [
     # Restart policy marshalling (runtime.c -> ChimiSupervisorPolicy).
@@ -141,8 +142,8 @@ MUTATIONS = [
             "        fragment::copy_into_current(current_carrier(), (*context).body, roots.as_mut_ptr());",
             "        fragment::adopt(current_carrier(), (*context).body, roots.as_mut_ptr());")]),
     # Virtual time and determinism.
-    lab("the runner ignores --clock=virtual", RUNTIME, "OB06",
-        ["exceeded the 60 s run limit"], [(CLOCK_MODE, ".clock_mode = CHIMI_SCHEDULER_CLOCK_REAL,")]),
+    lab("the runner ignores --clock=virtual", RUN, "OB06",
+        ["exceeded the 60 s run limit"], [(CLOCK_MODE, "        clock_mode: SchedulerConfig::CLOCK_REAL,")]),
     lab("telemetry carries the process id", TELEMETRY, "OB04",
         ["telemetry of the second --trace=full run"], [(OB04_COUNT, OB04_PID)]),
     # The same mutant through `all`, where OB04 reads the result MB01's own

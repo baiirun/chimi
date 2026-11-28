@@ -8,6 +8,7 @@ Each mutant runs tests/carriers.rs.
 CRATE = "compiler/chimi"
 
 C = "runtime/native/runtime.c"
+RUN = "../../runtime/chimi-runtime/src/run.rs"
 STARTUP = "../../runtime/chimi-runtime/src/startup.rs"
 
 
@@ -16,12 +17,12 @@ def m(name, old, new):
 
 
 MUTATIONS = [
-    m("the count never reaches the scheduler",
-      "    .carriers = runtime->carriers,",
-      "    .carriers = 1,"),
+    dict(m("the count never reaches the scheduler",
+           "        carriers: settings.carriers,",
+           "        carriers: 1,"), file=RUN),
     m("carrier threads are not bound",
-      "    .carrier_enter = enter_carrier_thread,",
-      "    .carrier_enter = NULL,"),
+      "  .carrier_enter = enter_carrier_thread,",
+      "  .carrier_enter = NULL,"),
     m("a carrier thread binds carrier 0",
       "  carrier_thread_enter(index);\n}",
       "  carrier_thread_enter(0);\n}"),

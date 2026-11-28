@@ -3,3 +3,11 @@
 BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario CB08 --through U6] (160s)
 KILLED       CB08: the first incarnation takes the spec's body instead of a copy [cargo run --quiet --bin chimi-process-lab -- --scenario CB08 --through U6] (56s)
 # result: every mutant killed
+
+# mutation run at 13066ace2c81878cdcec457543e03cef82d0184a
+# process_u6_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario OB06 --through U6] (153s)
+KILLED       OB06: the runner ignores --clock=virtual [cargo run --quiet --bin chimi-process-lab -- --scenario OB06 --through U6] (115s)
+# result: every mutant killed
+
+[exited with code 0]

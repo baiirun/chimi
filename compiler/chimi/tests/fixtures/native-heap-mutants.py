@@ -82,8 +82,8 @@ MUTANTS = [
     # which values count, with the calls into the scheduler's counts, to
     # chimi-runtime counted_handles.rs in CHI-305 step 5 phase 8
     # (scripts/mutation/handle_count_c_mutations.py).
-    ("no-task-context-hook", "an unrun child's captures are freed",
-     "    .release_task_context = chimi_runtime_release_task_context_v1,\n", "", RELEASE),
+    # The scheduler configuration is Rust since CHI-305 step 5 phase 8; its
+    # task-context hook is mutated in scripts/mutation/task_handle_mutations.py.
     # The small-block cache is Rust since CHI-305 step 5 phase 1; its
     # zeroing is mutated in scripts/mutation/small_block_mutations.py.
 ]
