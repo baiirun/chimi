@@ -109,7 +109,7 @@ fn host_stack_bottom() -> usize {
         let this = libc::pthread_self();
         let top = libc::pthread_get_stackaddr_np(this) as usize;
         let size = libc::pthread_get_stacksize_np(this);
-        if size < top { top - size } else { 0 }
+        top.saturating_sub(size)
     }
 }
 
