@@ -9,9 +9,10 @@
 use core::ffi::{c_char, c_void};
 use core::sync::atomic::Ordering::Relaxed;
 
+use crate::carriers::chimi_runtime_carrier_at;
 use crate::eval::slot;
 use crate::heap::allocator::carrier_count;
-use crate::heap::layout::{Carrier, Control, Environment, Function, Runtime, RunnerOptions, Value};
+use crate::heap::layout::{Control, Environment, Function, Runtime, RunnerOptions, Value};
 use crate::heap::list;
 use crate::heap::values::{new_environment, new_value_slots, text_value};
 use crate::intrinsics::binding_calls::chimi_runtime_release_binding_handles_v1;
@@ -29,7 +30,6 @@ type ExecuteEntry = unsafe extern "C" fn(*mut Runtime, NodeFn, *mut Environment)
 
 unsafe extern "C" {
     static CHIMI_IDS: [u32; 0];
-    fn chimi_runtime_carrier_at(index: usize) -> *mut Carrier;
 }
 
 /// The exit status of a report that could not be written (EX_IOERR).

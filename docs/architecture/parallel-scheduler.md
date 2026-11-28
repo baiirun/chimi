@@ -101,8 +101,11 @@ function-local static, so new state gets an owner when it is added.
   per-carrier deltas, since an allocation made on one carrier can be freed on
   another; the report sums them (PR 5a), and with several carrier threads its
   peaks are process-wide ones kept within 80 KiB per carrier (PR 6b).
-  Carrier 0 (`carrier_first`) is a static, and `carriers_create` allocates
-  the others before any carrier thread starts. `carrier` is each thread's
+  Carrier 0 is a static, and `carriers_create` allocates the others before
+  any carrier thread starts; both, the count and how the carriers run are
+  Rust's since CHI-305 step 5 phase 8 (`chimi-runtime` `carriers.rs`,
+  `chimi_runtime_carrier_first`), so `runtime_state.rs`'s audit of
+  `runtime.c`'s globals no longer lists them. `carrier` is each thread's
   initial-exec thread-local pointer, set by `carrier_thread_enter`.
 - **Shared** (file-scope globals): state every carrier sees.
   - Heaps and constants: `main_heap`, `static_area`, `next_heap_owner` (an

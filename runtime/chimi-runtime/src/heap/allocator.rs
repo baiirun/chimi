@@ -22,8 +22,9 @@
 
 use core::mem::size_of;
 use core::ptr;
-use core::sync::atomic::{AtomicI64, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, Ordering::Relaxed};
 
+use crate::carriers::{CARRIER_THREADS, SIMULATION, chimi_runtime_carrier_at, chimi_runtime_carrier_count, chimi_runtime_carrier_mode};
 use crate::counted_handles::{HANDLES_COUNTED, chimi_runtime_release_counted_value};
 use super::layout::{
     AllocationArea, AllocationHeader, AllocationKind, AllocationScope, AreaRole, Carrier, ProfileRow,
@@ -35,8 +36,6 @@ unsafe extern "C" {
     fn chimi_runtime_exhausted_memory() -> !;
     /// Prints "Chimi runtime allocation overflow" and exits 70.
     fn chimi_runtime_allocation_overflow() -> !;
-    /// Carrier `index`, below `chimi_runtime_carrier_count`.
-    fn chimi_runtime_carrier_at(index: usize) -> *mut Carrier;
     /// The running carrier, read from runtime.c's thread-local.
     fn chimi_runtime_current_carrier() -> *mut Carrier;
     /// That thread-local's offset from the thread pointer on Linux, the same
@@ -46,12 +45,6 @@ unsafe extern "C" {
     /// Whether the small-block cache keeps freed blocks: off under
     /// AddressSanitizer, so a use after free is still reported.
     static chimi_runtime_small_block_cache: bool;
-    /// How the carriers run: 0 when one carrier runs every fiber, so its own
-    /// counts are the process's, else [`CARRIER_THREADS`] or [`SIMULATION`];
-    /// set once, before any carrier thread starts.
-    static chimi_runtime_carrier_mode: AtomicU8;
-    /// The number of carriers; set with the mode.
-    static chimi_runtime_carrier_count: AtomicUsize;
     /// The operation profile's rows, indexed by node; null unless profiling.
     static chimi_runtime_profile_rows: AtomicPtr<ProfileRow>;
     /// The process-wide footprints and their peaks with several carrier
@@ -69,19 +62,10 @@ const FOOTPRINT_FOLD_BYTES: i64 = 64 * 1024;
 
 const HEADER: usize = size_of::<AllocationHeader>();
 
-/// Several carrier threads: each folds its footprint into the process's.
-const CARRIER_THREADS: u8 = 1;
-/// The carrier simulation test build, whose two carriers share one thread,
-/// so a peak check sums both.
-const SIMULATION: u8 = 2;
-
-/// The C globals below are written once on the main thread before any
-/// carrier thread starts, which orders the write before every read on those
-/// threads; they are declared as atomics, read relaxed (a plain load),
-/// because C writes them after Rust code may have run.
+/// How the carriers run (crate::carriers), read relaxed: it is written once
+/// on the main thread before any carrier thread starts.
 fn mode() -> u8 {
-    // SAFETY: a global of runtime.c.
-    unsafe { chimi_runtime_carrier_mode.load(Relaxed) }
+    chimi_runtime_carrier_mode.load(Relaxed)
 }
 
 /// Whether several carriers run on threads, so a value in the static area
@@ -96,8 +80,7 @@ pub(super) fn cache_enabled() -> bool {
 }
 
 pub(crate) fn carrier_count() -> usize {
-    // SAFETY: a global of runtime.c.
-    unsafe { chimi_runtime_carrier_count.load(Relaxed) }
+    chimi_runtime_carrier_count.load(Relaxed)
 }
 
 /// Whether one thread runs every fiber: a single carrier, or the carrier
@@ -186,8 +169,7 @@ unsafe fn fragment_footprint_now(here: *mut Carrier, mode: u8) -> i64 {
 #[cold]
 #[inline(never)]
 unsafe fn simulated_sum(count: impl Fn(*mut Carrier) -> i64) -> i64 {
-    // SAFETY: the caller's contract.
-    (0..carrier_count()).map(|index| count(unsafe { chimi_runtime_carrier_at(index) })).sum()
+    (0..carrier_count()).map(|index| count(chimi_runtime_carrier_at(index))).sum()
 }
 
 /// The process-wide peaks of the footprint and the fragment footprint that

@@ -336,6 +336,9 @@ Each step is one or more PRs. The size and speed gates hold for every step.
       Seventeenth PR: which values count as references to a channel,
       task or native handle, and which table each count goes to
       (`counted_handles.rs`).
+      Eighteenth PR: the carriers' records, count and mode
+      (`carriers.rs`); the thread-local naming each thread's carrier stays
+      in C for now (no `#[thread_local]` in stable `no_std` Rust).
    Soundness in Rust: collection runs only at pass boundaries and scope
    ends, with explicit roots, so values carry a pass lifetime that a
    collection ends, allocation goes through a context that owns the target

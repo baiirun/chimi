@@ -8,3 +8,13 @@ KILLED       the default counts one core too few [carriers] (97s)
 BASELINE ok  [carriers] (199s)
 KILLED       a given count is replaced by the default [carriers] (70s)
 # result: every mutant killed
+
+# 2026-11-28 carriers to Rust (CHI-305 phase 8, eighteenth PR): retargeted mutant
+# mutation run at c58a0245328d4e2680701db73dc00bbbae5ba996
+# default_carriers_mutations.py: 4 mutants against compiler/chimi
+BASELINE ok  [carriers] (233s)
+KILLED       a given count is replaced by the default [carriers] (72s)
+KILLED       the virtual clock takes a carrier per core [carriers] (121s)
+KILLED       the default stays one carrier [carriers] (117s)
+KILLED       the default counts one core too few [carriers] (113s)
+# result: every mutant killed

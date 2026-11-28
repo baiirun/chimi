@@ -21,6 +21,7 @@ FRAGMENT = "../../runtime/chimi-runtime/src/heap/fragment.rs"
 TEST_LOG = "../../runtime/chimi-runtime/src/intrinsics/test_log.rs"
 TELEMETRY = "../../runtime/chimi-runtime/src/telemetry.rs"
 TASK_ENTRY = "../../runtime/chimi-runtime/src/intrinsics/task_entry.rs"
+CARRIERS = "../../runtime/chimi-runtime/src/carriers.rs"
 
 
 def m(name, edits, file=R):
@@ -66,7 +67,8 @@ MUTATIONS = [
         "    if !bound {",
         "    if false {")], file=TASK_ENTRY),
     m("carriers_create leaves the count at one", [(
-        "  for (size_t index = 0; index + 1 < count; ++index) carrier_others[index].fiber.heap = &main_heap;\n"
-        "  carrier_count = count;",
-        "  for (size_t index = 0; index + 1 < count; ++index) carrier_others[index].fiber.heap = &main_heap;")]),
+        "    chimi_runtime_carrier_count.store(count, Relaxed);\n", "")], file=CARRIERS),
+    m("carrier 1 aliases carrier 0", [(
+        "    unsafe { OTHERS.load(Relaxed).add(index - 1) }",
+        "    unsafe { OTHERS.load(Relaxed).add(index - 1) };\n    &raw mut chimi_runtime_carrier_first")], file=CARRIERS),
 ]

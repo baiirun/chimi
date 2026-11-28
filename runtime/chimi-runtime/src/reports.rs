@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char, c_void};
 
+use crate::carriers::chimi_runtime_carrier_at;
 use crate::heap::allocator::{carrier_count, current_carrier, folded_peaks, footprint_add, profile_rows};
 use crate::heap::layout::{AllocationKind, Carrier, HeapTotals, Node, Origin, Runtime};
 use crate::telemetry::Out;
@@ -14,7 +15,6 @@ unsafe extern "C" {
     static CHIMI_ORIGINS: [Origin; 0];
     static CHIMI_NODE_COUNT: u32;
     fn chimi_runtime_exhausted_memory() -> !;
-    fn chimi_runtime_carrier_at(index: usize) -> *mut Carrier;
     /// Weak in runtime.c, returning 0, where no fiber archive is linked.
     fn chimi_scheduler_live_memberships() -> usize;
     fn chimi_scheduler_peak_task_records() -> usize;

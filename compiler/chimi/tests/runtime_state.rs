@@ -22,15 +22,9 @@ use std::process::Command;
 
 /// Writable process-wide globals, each owned as the design note says.
 const SHARED: &[&str] = &[
-    // The carriers, which hold every per-thread field: carrier 0, the others
-    // carriers_create allocates and their count, and each thread's pointer to
-    // its own (a thread-local, one per thread by construction). The count
-    // and how the carriers run are exported for the Rust allocator
-    // (chimi-runtime heap/allocator.rs), set once before carrier threads start.
-    "carrier_first",
-    "carrier_others",
-    "chimi_runtime_carrier_count",
-    "chimi_runtime_carrier_mode",
+    // Each thread's pointer to its own carrier (a thread-local, one per
+    // thread by construction). The carriers' records, their count and how
+    // they run are Rust's (chimi-runtime carriers.rs).
     "carrier_this_thread",
     // Heaps and values every fiber shares (the decoded constants' table is
     // Rust's, in chimi-runtime constants.rs).
@@ -116,7 +110,7 @@ fn runtime_globals_are_the_carrier_or_listed_shared_state() {
     for process_kernel in [false, true] {
         let symbols = writable_symbols(process_kernel);
         // An nm format this test cannot read would otherwise pass vacuously.
-        for expected in ["carrier_first", "chimi_runtime_main_heap"] {
+        for expected in ["carrier_this_thread", "chimi_runtime_main_heap"] {
             assert!(
                 symbols.iter().any(|symbol| symbol.trim_start_matches('_') == expected),
                 "{expected} missing from {symbols:?}"
