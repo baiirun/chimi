@@ -14,6 +14,7 @@ CRATE = "compiler/chimi"
 # The core node evaluators, `invoke` and the node frame are Rust since
 # CHI-305 step 5, phase 7.
 EVAL = "../../runtime/chimi-runtime/src/eval.rs"
+PROCESS_END = "../../runtime/chimi-runtime/src/process_end.rs"
 
 R = "runtime/native/runtime.c"
 
@@ -25,8 +26,8 @@ def m(name, edits, file=R):
 
 MUTATIONS = [
     m("the guard never sets the carrier's limit", [(
-        "  carrier->host_stack_limit = here - bottom > STACK_UNLIMITED_BYTES",
-        "  uintptr_t unused_limit = here - bottom > STACK_UNLIMITED_BYTES")]),
+        "    unsafe { (*current_carrier()).host_stack_limit = limit };",
+        "    let _ = limit;")], PROCESS_END),
     m("the check reads no limit", [(
         "    unsafe { here < (*current_carrier()).host_stack_limit }",
         "    here == 0")], EVAL),

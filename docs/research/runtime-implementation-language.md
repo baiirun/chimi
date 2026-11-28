@@ -330,6 +330,9 @@ Each step is one or more PRs. The size and speed gates hold for every step.
       one run with its outcome record, and the reports written when it
       ends. `chimi_rt_main` now only sets the runtime up and calls the
       Rust steps in order.
+      Sixteenth PR: the fatal exits (exit once, then `_exit`), the host
+      stack guard for a program without tasks, and the default carrier
+      count (`process_end.rs`).
    Soundness in Rust: collection runs only at pass boundaries and scope
    ends, with explicit roots, so values carry a pass lifetime that a
    collection ends, allocation goes through a context that owns the target

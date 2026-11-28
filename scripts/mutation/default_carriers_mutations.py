@@ -9,23 +9,24 @@ Results: scripts/mutation/default_carriers_results.txt.
 CRATE = "compiler/chimi"
 
 C = "runtime/native/runtime.c"
+PROCESS_END = "../../runtime/chimi-runtime/src/process_end.rs"
 
 
-def m(name, old, new):
-    return dict(name=name, file=C, edits=[(old, new)], targets=["carriers"], filter="")
+def m(name, old, new, file=PROCESS_END):
+    return dict(name=name, file=file, edits=[(old, new)], targets=["carriers"], filter="")
 
 
 MUTATIONS = [
     m("a given count is replaced by the default",
-      "  if (!options.carriers_given) runtime.carriers = default_carriers(runtime.virtual_clock);",
-      "  runtime.carriers = default_carriers(runtime.virtual_clock);"),
+      "  if (!options.carriers_given) runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, simulation);",
+      "  runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, simulation);", C),
     m("the virtual clock takes a carrier per core",
-      "  if (!CHIMI_REQUIRES_SCHEDULER || virtual_clock) return 1;",
-      "  if (!CHIMI_REQUIRES_SCHEDULER) return 1;"),
+      "    if simulation || !crate::scheduler::requires_scheduler() || virtual_clock {",
+      "    if simulation || !crate::scheduler::requires_scheduler() || (virtual_clock && false) {"),
     m("the default stays one carrier",
-      "  if (cores <= 1) return 1;",
-      "  if (cores >= 1) return 1;"),
+      "    if cores <= 1 {",
+      "    if cores >= 1 {"),
     m("the default counts one core too few",
-      "  return cores > CARRIERS_MAX ? CARRIERS_MAX : (uint32_t)cores;",
-      "  return cores > CARRIERS_MAX ? CARRIERS_MAX : (uint32_t)cores - 1;"),
+      "    cores.min(i64::from(CARRIERS_MAX)) as u32",
+      "    cores.min(i64::from(CARRIERS_MAX)) as u32 - 1"),
 ]

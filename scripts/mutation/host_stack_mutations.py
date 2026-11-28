@@ -12,11 +12,11 @@ CRATE = "compiler/chimi"
 # CHI-305 step 5, phase 7.
 EVAL = "../../runtime/chimi-runtime/src/eval.rs"
 
-RUNTIME = "runtime/native/runtime.c"
+PROCESS_END = "../../runtime/chimi-runtime/src/process_end.rs"
 TEST = "native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect"
 
 
-def cli(name, edits, file=RUNTIME):
+def cli(name, edits, file=PROCESS_END):
     return dict(name=name, file=file, edits=edits, targets=["cli"], filter=TEST)
 
 
@@ -24,14 +24,15 @@ MUTATIONS = [
     cli("calls never check the stack", [(
         '        if host_stack_exhausted() {\n            return defect(c"Stack overflow", -1);\n        }\n', "")], EVAL),
     cli("the main thread is never guarded", [(
-        "    guard_host_stack();\n", "")]),
+        "  decode_constants();\n  if (!CHIMI_REQUIRES_SCHEDULER) guard_host_stack();\n", "  decode_constants();\n")],
+        "runtime/native/runtime.c"),
     cli("the check compares the wrong way", [(
-        "return (uintptr_t)__builtin_frame_address(0) < host_stack_limit;",
-        "return (uintptr_t)__builtin_frame_address(0) > host_stack_limit;")]),
+        "    unsafe { here < (*current_carrier()).host_stack_limit }",
+        "    unsafe { here > (*current_carrier()).host_stack_limit }")], EVAL),
     cli("the limit leaves no headroom", [(
-        "  host_stack_limit = bottom + STACK_HEADROOM_BYTES;",
-        "  host_stack_limit = bottom;")]),
+        "        bottom + STACK_HEADROOM_BYTES\n",
+        "        bottom\n")]),
     cli("the limit sits far above the stack bottom", [(
-        "  host_stack_limit = bottom + STACK_HEADROOM_BYTES;",
-        "  host_stack_limit = here - 64 * 1024;")]),
+        "        bottom + STACK_HEADROOM_BYTES\n",
+        "        here - 64 * 1024\n")]),
 ]

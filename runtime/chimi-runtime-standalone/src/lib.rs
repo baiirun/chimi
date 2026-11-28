@@ -19,7 +19,7 @@ mod shell {
         fn free(pointer: *mut u8);
         fn aligned_alloc(alignment: usize, size: usize) -> *mut u8;
         fn abort() -> !;
-        /// runtime.c: prints "Chimi runtime exhausted memory" and exits 70.
+        /// chimi-runtime process_end.rs: prints "Chimi runtime exhausted memory" and exits 70.
         fn chimi_runtime_exhausted_memory() -> !;
     }
 

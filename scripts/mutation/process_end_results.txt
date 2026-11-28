@@ -1,0 +1,22 @@
+# 2026-11-28 fatal exits, host stack guard and default carriers to Rust (CHI-305 phase 8, sixteenth PR)
+BASELINE ok  [cli -- native_exhausted_memory_ends_the_program_with_70] (183s)
+KILLED       a fatal error exits 1 [cli -- native_exhausted_memory_ends_the_program_with_70] (76s)
+KILLED       a fatal line has no newline [cli -- native_exhausted_memory_ends_the_program_with_70] (69s)
+BASELINE ok  [carriers] (153s)
+KILLED       the default stays one carrier [carriers] (135s)
+KILLED       the default counts one core too few [carriers] (127s)
+BASELINE ok  [cli -- ends_with_a_stack_overflow_defect] (65s)
+KILLED       the guard never sets the carrier's limit [cli -- ends_with_a_stack_overflow_defect] (72s)
+KILLED       a given count is replaced by the default [carriers] (72s)
+KILLED       the virtual clock takes a carrier per core [carriers] (113s)
+KILLED       calls never check the stack [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (63s)
+KILLED       the main thread is never guarded [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (63s)
+KILLED       the check compares the wrong way [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (64s)
+KILLED       the limit leaves no headroom [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (69s)
+KILLED       the limit sits far above the stack bottom [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (64s)
+# Retargeted to process_end.rs (all killed): default_carriers (4),
+# carrier_tls's "the guard never sets the carrier's limit", and host_stack's
+# four, which had matched nothing since the stack check moved to eval.rs.
+# Dropped after the review: "the first fatal exit skips the drain" (exit vs
+# _exit) shows only when console lines are still queued at a fatal error,
+# which no test can arrange.
