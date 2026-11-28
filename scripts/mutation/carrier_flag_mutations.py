@@ -10,6 +10,7 @@ CRATE = "compiler/chimi"
 C = "runtime/native/runtime.c"
 RUN = "../../runtime/chimi-runtime/src/run.rs"
 STARTUP = "../../runtime/chimi-runtime/src/startup.rs"
+MAIN = "../../runtime/chimi-runtime/src/program_main.rs"
 
 
 def m(name, old, new):
@@ -26,9 +27,9 @@ MUTATIONS = [
     m("a carrier thread binds carrier 0",
       "  carrier_thread_enter(index);\n}",
       "  carrier_thread_enter(0);\n}"),
-    m("the carriers are never created",
-      "  carriers_create(runtime.carriers);",
-      ""),
+    dict(m("the carriers are never created",
+           "        chimi_runtime_carriers_create_v1(runtime.carriers as usize, simulation);\n",
+           ""), file=MAIN),
     dict(m("several carriers run under virtual time",
            "            if runtime.carriers > 1 && runtime.virtual_clock {",
            "            if runtime.carriers > 1 && runtime.virtual_clock && false {"), file=STARTUP),

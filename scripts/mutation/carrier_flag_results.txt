@@ -31,3 +31,9 @@ BASELINE ok  [carriers] (223s)
 KILLED       the count never reaches the scheduler [carriers] (143s)
 KILLED       carrier threads are not bound [carriers] (102s)
 # result: every mutant killed
+
+# mutation run at da3b0914fb32fa5a97ea41bf32effdf75bce4a20
+# carrier_flag_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [carriers] (214s)
+KILLED       the carriers are never created [carriers] (98s)
+# result: every mutant killed

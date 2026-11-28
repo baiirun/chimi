@@ -1,8 +1,8 @@
 //! How a run starts and ends (CHI-305 step 5, phase 8): the runner's
 //! arguments (`--chimi-runner`, the settings up to `--`, and the checks
 //! between them), opening the report files the run writes as it goes, and
-//! the exit status. runtime.c's `chimi_rt_main` calls these around the
-//! program's entry. Numbers are read with libc's `strtoull`, as runtime.c read
+//! the exit status. `chimi_runtime_main_v1` (program_main.rs) calls these
+//! around the program's entry. Numbers are read with libc's `strtoull`, as runtime.c read
 //! them with `strtoul` and `strtoull`, so every accepted spelling is the same
 //! on the 64-bit targets Chimi builds for, where the two agree.
 

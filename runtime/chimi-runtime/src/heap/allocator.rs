@@ -95,6 +95,12 @@ pub(crate) fn profile_rows() -> *mut ProfileRow {
     unsafe { chimi_runtime_profile_rows.load(Relaxed) }
 }
 
+/// Starts the operation profile with `rows`, one per node, zeroed.
+pub(crate) fn start_profile(rows: *mut ProfileRow) {
+    // SAFETY: a global of runtime.c.
+    unsafe { chimi_runtime_profile_rows.store(rows, Relaxed) }
+}
+
 /// The running carrier, outside the carrier simulation. On Linux on x86-64
 /// and AArch64 it reads `runtime.c`'s initial-exec thread-local the way
 /// `runtime.c` does, from the thread pointer plus the variable's fixed

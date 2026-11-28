@@ -14,3 +14,9 @@ KILLED       the limit sits far above the stack bottom [cli -- native_deep_recur
 BASELINE ok  [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (51s)
 KILLED       calls never check the stack [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (54s)
 # result: every mutant killed
+
+# mutation run at da3b0914fb32fa5a97ea41bf32effdf75bce4a20
+# host_stack_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (64s)
+KILLED       the main thread is never guarded [cli -- native_deep_recursion_without_tasks_ends_with_a_stack_overflow_defect] (61s)
+# result: every mutant killed

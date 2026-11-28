@@ -2761,11 +2761,9 @@ static ChimiControl *new_control(ControlKind kind, ChimiValue *value, const char
 static ChimiControl *success(ChimiValue *value) { return new_control(CONTROL_SUCCESS, value, NULL, -1); }
 static ChimiControl *defect(const char *message, int64_t node) { return new_control(CONTROL_DEFECT, NULL, message, node); }
 
-/* The host stack check for a program without tasks, and the carrier count
-   when `--carriers` is not given (process_end.rs). */
+/* The host stack check for a program without tasks (process_end.rs). */
 void chimi_runtime_guard_host_stack_v1(void);
 #define guard_host_stack chimi_runtime_guard_host_stack_v1
-uint32_t chimi_runtime_default_carriers_v1(bool virtual_clock, bool simulation);
 
 /* Gives the calling thread carrier `index`, which carriers_create made, and
    then the stack check the main thread has, so a carrier thread does both
@@ -3228,9 +3226,8 @@ extern void chimi_runtime_random_seed_v1(uint64_t seed);
 
 /* Console output (CHI-266) lives in Rust (chimi-runtime intrinsics/console_io.rs):
    write_line, write_error and std/log write through it, and it keeps the
-   streams' queues. runtime.c points the log stream at --log-file and drains
-   the queues at exit. */
-extern void chimi_runtime_console_drain_v1(void);
+   streams' queues, which it drains at exit (program_main.rs). The stress
+   fixtures that include this file point a stream at their own file. */
 extern void chimi_runtime_console_set_v1(size_t index, int fd, bool direct);
 
 /* C bindings (G20). A binding function (chimi_binding.h) sees a call, never
@@ -3416,38 +3413,19 @@ static ChimiControl *invoke_intrinsic(ChimiRuntime *runtime, uint32_t intrinsic,
 }
 
 /* Module constants are decoded into the static area before the entry runs, by
-   Rust (chimi-runtime constants.rs), which also holds the decoded table. */
+   Rust (chimi-runtime constants.rs), which also holds the decoded table; the
+   program's start calls it, and so does the carrier stress fixture. */
 void chimi_runtime_decode_constants_v1(void);
 static void decode_constants(void) { chimi_runtime_decode_constants_v1(); }
 
 /* The scheduler's process-defect report, in scheduler_reports.rs. */
 void chimi_runtime_record_process_defect_v1(void *context, const ChimiProcessTermination *termination);
 
-/* The signal handlers and std/signal are Rust (intrinsics/signals.rs). */
-extern bool chimi_runtime_install_stop_signals_v1(ChimiRuntime *runtime);
-extern _Noreturn void chimi_runtime_end_by_signal_v1(int number);
-
-/* Opens the telemetry, outcome, log and metrics files; 0, or the exit status
-   after a refusal (startup.rs). */
-int32_t chimi_runtime_open_reports_v1(ChimiRuntime *runtime, const ChimiRunnerOptions *options);
-
-/* Reads the runner's arguments, and refuses report paths that clash; 0 to
-   run, else the exit status (startup.rs). */
-int32_t chimi_runtime_parse_runner_v1(ChimiRuntime *runtime, int32_t argc, const char **argv, bool simulation,
-                                      ChimiRunnerOptions *options);
-int32_t chimi_runtime_check_report_paths_v1(const ChimiRuntime *runtime, const ChimiRunnerOptions *options);
-
-/* Finds the entry function: the selected test's, or the one whose body is
-   `entry`; 0, or the exit status (startup.rs). */
-int32_t chimi_runtime_program_entry_v1(ChimiRuntime *runtime, ChimiNodeFn entry, const ChimiRunnerOptions *options,
-                                       int32_t argc, const ChimiFunction **function);
-
-/* Runs the program from its entry function and gives the exit status: the
-   benchmark repeats or the one run, under the scheduler when the program
-   needs one, its reports and its outcome (run.rs). */
-int32_t chimi_runtime_run_program_v1(ChimiRuntime *runtime, ChimiNodeFn entry, const ChimiFunction *function,
-                                     const ChimiRunnerOptions *options, int32_t argc, const char **argv,
-                                     bool process_kernel, const ChimiProgramHooks *hooks, FILE *out, FILE *err);
+/* Starts the program and gives its exit status: the runner's arguments, the
+   carriers, the report files, the entry function, the stop signals and the
+   run (program_main.rs). */
+int32_t chimi_runtime_main_v1(ChimiNodeFn entry, int32_t argc, const char **argv, bool simulation,
+                              bool process_kernel, const ChimiProgramHooks *hooks, FILE *out, FILE *err);
 
 static const ChimiProgramHooks program_hooks = {
   /* Every task and incarnation gets a guarded stack. Pages are touched on
@@ -3462,54 +3440,12 @@ static const ChimiProgramHooks program_hooks = {
 };
 
 int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
-  /* A fatal runtime error exits from wherever it is; queued console lines still
-     go out. A second stop signal (chimi_runtime_end_by_signal_v1) skips this and drops them. */
+  /* The carrier thread-local is C, so binding the main thread to carrier 0
+     happens here. The simulation's second carrier exists from the start;
+     the threaded build sizes its carriers once the runner's arguments are
+     read. */
   carrier_bind(&carrier_first);
-  /* The simulation's second carrier exists from the start; the threaded
-     build sizes its carriers once the runner's arguments are read. */
   if (CARRIER_SIMULATION) carriers_create(2);
-  atexit(chimi_runtime_console_drain_v1);
-  struct timespec identity_time;
-  clock_gettime(CLOCK_REALTIME, &identity_time);
-  char generated_execution_id[96];
-  snprintf(generated_execution_id, sizeof(generated_execution_id),
-           "execution-%ld-%" PRId64 "-%ld", (long)getpid(),
-           (int64_t)identity_time.tv_sec, identity_time.tv_nsec);
-  ChimiRuntime runtime = {
-    .execution_id = generated_execution_id,
-    .computation = CHIMI_COMPUTATION,
-    .silent = true,
-    .max_line_bytes = 1024 * 1024,
-    .log_level = 1,
-    .next_span = 2,
-    .carriers = 1,
-  };
-  ChimiRunnerOptions options = {.test_index = -1};
-  decode_constants();
-  if (!CHIMI_REQUIRES_SCHEDULER) guard_host_stack();
-  int32_t refused = chimi_runtime_parse_runner_v1(&runtime, argc, argv, CARRIER_SIMULATION, &options);
-  if (refused) return refused;
-  if (!options.carriers_given)
-    runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, CARRIER_SIMULATION);
-  /* Before the program runs anything, so carriers 1 and up start zeroed. */
-  carriers_create(runtime.carriers);
-  refused = chimi_runtime_check_report_paths_v1(&runtime, &options);
-  if (refused) return refused;
-  if (options.profile_path) {
-    profile_rows = calloc(CHIMI_NODE_COUNT ? CHIMI_NODE_COUNT : 1, sizeof(*profile_rows));
-    if (!profile_rows) exhausted_memory();
-  }
-  refused = chimi_runtime_open_reports_v1(&runtime, &options);
-  if (refused) return refused;
-  const ChimiFunction *entry_function = NULL;
-  refused = chimi_runtime_program_entry_v1(&runtime, entry, &options, argc, &entry_function);
-  if (refused) return refused;
-  entry = CHIMI_NODE_FUNCTIONS[entry_function->body];
-  /* Under --benchmark-repeats the run installs no stop signals. */
-  if (options.benchmark_repeats == 0 && !chimi_runtime_install_stop_signals_v1(&runtime)) {
-    fputs("Chimi runtime could not create its signal pipe\n", stderr);
-    runtime_exit(70);
-  }
-  return chimi_runtime_run_program_v1(&runtime, entry, entry_function, &options, argc, argv, CHIMI_PROCESS_KERNEL,
-                                      &program_hooks, stdout, stderr);
+  return chimi_runtime_main_v1(entry, argc, argv, CARRIER_SIMULATION, CHIMI_PROCESS_KERNEL, &program_hooks, stdout,
+                               stderr);
 }
