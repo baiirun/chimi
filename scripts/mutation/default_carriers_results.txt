@@ -18,3 +18,8 @@ KILLED       the virtual clock takes a carrier per core [carriers] (121s)
 KILLED       the default stays one carrier [carriers] (117s)
 KILLED       the default counts one core too few [carriers] (113s)
 # result: every mutant killed
+
+# mutation run at da3b0914fb32fa5a97ea41bf32effdf75bce4a20
+# default_carriers_mutations.py: 1 mutants against compiler/chimi
+KILLED       a given count is replaced by the default [carriers] (84s)
+# result: every mutant killed

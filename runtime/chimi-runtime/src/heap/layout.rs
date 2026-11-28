@@ -255,7 +255,7 @@ pub struct Runtime {
 pub const CARRIERS_MAX: u32 = 256;
 
 /// `ChimiRunnerOptions`: what the runner's arguments set besides `Runtime`
-/// (startup.rs), which `chimi_rt_main` acts on.
+/// (startup.rs), which `chimi_runtime_main_v1` acts on.
 #[repr(C)]
 pub struct RunnerOptions {
     pub telemetry_path: *const c_char,

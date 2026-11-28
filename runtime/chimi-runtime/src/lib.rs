@@ -31,6 +31,8 @@ pub mod eval;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod outcome;
 #[cfg(all(feature = "runtime-c", unix))]
+pub mod program_main;
+#[cfg(all(feature = "runtime-c", unix))]
 pub mod reports;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod scheduler;

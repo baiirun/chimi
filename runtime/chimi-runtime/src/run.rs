@@ -3,7 +3,7 @@
 //! environment and application arguments, the computation's telemetry
 //! events, the benchmark repeats, the reports written when the program
 //! ends, and its exit status, and the scheduler's configuration for each
-//! execution of the entry. runtime.c's `chimi_rt_main` calls
+//! execution of the entry. `chimi_runtime_main_v1` (program_main.rs) calls
 //! [`chimi_runtime_run_program_v1`] last, with the few hooks only C can
 //! supply ([`ProgramHooks`]).
 

@@ -342,6 +342,11 @@ Each step is one or more PRs. The size and speed gates hold for every step.
       Nineteenth PR: the scheduler configuration for each run of the
       entry (`run.rs`); C passes the stack size, the carrier-thread hook
       and the process kernel's hooks.
+      Twentieth PR: the program's start, from reading the runner's
+      arguments through sizing the carriers, opening the report files,
+      finding the entry and installing the stop signals to the run
+      (`program_main.rs`); `chimi_rt_main` keeps only binding the main
+      thread to carrier 0, since that thread-local is C.
    Soundness in Rust: collection runs only at pass boundaries and scope
    ends, with explicit roots, so values carry a pass lifetime that a
    collection ends, allocation goes through a context that owns the target
