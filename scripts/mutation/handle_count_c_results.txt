@@ -1,14 +1,13 @@
-# mutation run at 4c9c451cce008f68db45e2cf72c0d561cf904892
-# handle_count_c_mutations.py: 5 mutants against compiler/chimi
-BASELINE ok  [task_release] (68s)
-BASELINE ok  [net std_exec] (12s)
-KILLED       a channel or task value is not counted [task_release] (56s)
-KILLED       a freed channel or task value is not uncounted [task_release] (58s)
-KILLED       a retain does not tell the freers to look [task_release] (56s)
-KILLED       a native handle no value names stays open [net std_exec] (66s)
-KILLED       a new execution keeps the last one's native handle counts [runtime_state -- the_handle_table_counts_across_threads] (57s)
-# result: every mutant killed
-
-# Rerun after the binding call path moved to Rust (CHI-305 phase 8, fifth PR):
-KILLED       a native handle no value names stays open [net std_exec] (59s)
+# mutation run at e3e40ed47ef18afd63a5cdb4077aca8f1d120a93
+# handle_count_c_mutations.py: 6 mutants against compiler/chimi
+BASELINE ok  [task_release] (179s)
+BASELINE ok  [net std_exec] (13s)
+BASELINE ok  [cli -- native_dropping_a_channel_frees_its_queued_messages] (7s)
+BASELINE ok  [runtime_state -- the_handle_table_counts_across_threads] (1s)
+KILLED       a channel or task value is not counted [task_release] (62s)
+KILLED       a freed channel or task value is not uncounted [task_release] (65s)
+KILLED       a retain does not tell the freers to look [task_release] (62s)
+KILLED       a native handle no value names stays open [net std_exec] (73s)
+KILLED       channel endpoints are not counted [cli -- native_dropping_a_channel_frees_its_queued_messages] (61s)
+KILLED       a new execution keeps the last one's native handle counts [runtime_state -- the_handle_table_counts_across_threads] (63s)
 # result: every mutant killed

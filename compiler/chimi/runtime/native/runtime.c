@@ -973,141 +973,12 @@ static void allocation_kind(void *value, AllocationKind kind) {
   header->kind = kind;
 }
 
-/* Handle counts (docs/architecture/supervised-process-runtime.md, "Channel
-   release"). Each live Sender, Receiver, Completion or Task value counts as one
-   reference to its channel or task, and each live native handle value as one
-   reference to its handle, in whichever heap or fragment it is allocated, so a
-   copy in transit (a message, a task's captures or result) counts while the
-   scheduler holds it. Rust makes these values (intrinsics/capabilities.rs and
-   binding_calls.rs), the fragment copy is the only thing that copies them, and
-   the allocator's release the only thing that frees them; those keep the counts (counted_handle_retain, counted_handle_drop).
-
-   Channel and task keys are counted by the scheduler (chimi_fiber_handle_retain
-   in chimi_fiber.h): the channel id, or the task id with CHIMI_TASK_HANDLE_KEY
-   set. At zero no value can name the channel or task again, and the scheduler
-   releases it itself at its next chance on the dropping thread, so a count may
-   reach zero anywhere, inside a collection or a scheduler release hook
-   included. A raw task id held without a value (a select's hidden timer, a
-   combinator's children) is safe because no collection runs inside one
-   intrinsic, so the value it came from is still live.
-
-   Native handles (sockets, listeners, TLS sessions, exec children and pipes)
-   are counted here, under NATIVE_HANDLE_KEY with their slot and generation, so
-   a handle that no value names any more is closed then, whichever end freed
-   its last copy: a forced or discarded process, a task cancelled before it
-   ran, or a collection (chimi_runtime_native_handle_unreferenced_v1). An explicit close leaves
-   the count alone, and the later zero finds a newer generation and does
-   nothing. One table serves every carrier (parallel-scheduler.md, "Handle
-   counts"): a handle copied on one carrier can be freed on another, so only
-   the total is meaningful. The counts and their lock live in Rust
-   (chimi-runtime handle_counts.rs, handle_counts_abi.rs): each call below
-   takes a pthread mutex there, after the scheduler's kernel lock and
-   the test logs' lock (intrinsics/test_log.rs), and nothing under it retains, drops, parks or runs a hook.
-   The standalone allocator can exit with it held when the map cannot grow,
-   which is safe while no atexit handler touches the counts. Keys are never
-   0. */
-#define NATIVE_HANDLE_KEY (UINT64_C(1) << 62)
-
-static uint64_t native_handle_key(uint32_t slot, uint32_t generation) {
-  return NATIVE_HANDLE_KEY | (uint64_t)slot << 32 | generation;
-}
-
-void chimi_runtime_native_handle_unreferenced_v1(uint64_t key);
-bool chimi_handle_counts_retain_v1(uint64_t key);
-bool chimi_handle_counts_drop_v1(uint64_t key);
-void chimi_handle_counts_reset_v1(void);
+/* Which values count as references to a channel, task or native handle, and
+   the counts themselves, are Rust's (chimi-runtime counted_handles.rs and
+   handle_counts_abi.rs). */
+void chimi_runtime_reset_counted_handles_v1(void);
 size_t chimi_handle_counts_len_v1(void);
 size_t chimi_handle_counts_capacity_v1(void);
-
-/* Set at an execution's first retain of any counted handle, and kept until
-   the next execution starts (channel_endpoints_reset). It is one flag for
-   both tables, so the freers' shortcut below costs one load: every freed
-   allocation pays it. */
-#define handles_counted chimi_runtime_handles_counted
-_Atomic bool handles_counted;
-
-/* False only while no value this execution made can be a counted handle, so
-   a freer may skip looking. A freer's own value was retained before it, so
-   that retain's store is visible here. */
-static bool handles_live(void) {
-  return atomic_load_explicit(&handles_counted, memory_order_relaxed);
-}
-
-static void note_handle_counted(void) {
-  /* A load first, so retains after the first do not write the shared line. */
-  if (!atomic_load_explicit(&handles_counted, memory_order_relaxed))
-    atomic_store_explicit(&handles_counted, true, memory_order_relaxed);
-}
-
-static bool is_channel_endpoint(const ChimiValue *value) {
-  return value->kind == VALUE_CHANNEL_SENDER || value->kind == VALUE_CHANNEL_RECEIVER ||
-         value->kind == VALUE_CHANNEL_COMPLETION;
-}
-
-/* The table key a counted value holds, or 0 for a value that is not counted. */
-static uint64_t counted_handle_key(const ChimiValue *value) {
-  if (is_channel_endpoint(value)) return value->as.capability.channel;
-  if (value->kind == VALUE_TASK) return value->as.task | CHIMI_TASK_HANDLE_KEY;
-  if (value->kind == VALUE_NATIVE_HANDLE)
-    return native_handle_key(value->as.handle.slot, value->as.handle.generation);
-  return 0;
-}
-
-static void native_handle_retain(uint64_t key) {
-  if (!chimi_handle_counts_retain_v1(key)) exhausted_memory();
-}
-
-/* Removes one reference to `key`. Ensures: true exactly when this removed the
-   last one, so the caller owns the key's release. No other thread can retain
-   the same key meanwhile: once the count is zero, no value names the key. */
-static bool native_handle_release(uint64_t key) {
-  return chimi_handle_counts_drop_v1(key);
-}
-
-static bool is_native_handle_key(uint64_t key) {
-  return (key & (CHIMI_TASK_HANDLE_KEY | NATIVE_HANDLE_KEY)) == NATIVE_HANDLE_KEY;
-}
-
-/* Counts one more live value naming `key`. */
-static void counted_handle_retain(uint64_t key) {
-  note_handle_counted();
-  if (is_native_handle_key(key)) native_handle_retain(key);
-  else chimi_fiber_handle_retain(key);
-}
-
-/* Counts one live value naming `key` fewer. A native handle no value names
-   any more closes at once; the scheduler releases a channel or task itself. */
-static void counted_handle_drop(uint64_t key) {
-  if (!is_native_handle_key(key)) {
-    chimi_fiber_handle_drop(key);
-    return;
-  }
-  if (native_handle_release(key)) chimi_runtime_native_handle_unreferenced_v1(key);
-}
-
-/* Each execution starts a new scheduler, whose channel and task ids start over
-   (the scheduler clears its own counts). Runs before the scheduler starts, so
-   no fiber holds a handle on any carrier. */
-static void channel_endpoints_reset(void) {
-  chimi_handle_counts_reset_v1();
-  atomic_store_explicit(&handles_counted, false, memory_order_relaxed);
-}
-
-/* Drops the count a freed value holds when it is a counted handle; the Rust
-   allocator's release calls it once handles are live. */
-void chimi_runtime_release_counted_value(const ChimiValue *value);
-void chimi_runtime_release_counted_value(const ChimiValue *value) {
-  uint64_t key = counted_handle_key(value);
-  if (key) counted_handle_drop(key);
-}
-
-/* Adds the count a copied value holds when it is a counted handle; the Rust
-   fragment copy (heap/fragment.rs) calls it for every value it copies. */
-void chimi_runtime_retain_counted_value(const ChimiValue *value);
-void chimi_runtime_retain_counted_value(const ChimiValue *value) {
-  uint64_t key = counted_handle_key(value);
-  if (key) counted_handle_retain(key);
-}
 
 /* A fragment's record. Its area is the first member, so once the area is adopted
    the record lives on as that area and is freed with it (heap/fragment.rs). */
@@ -3294,7 +3165,6 @@ extern void chimi_runtime_console_set_v1(size_t index, int fd, bool direct);
    one result as ChimiBindingResult, which is ChimiControl. Rust serves the
    whole API: calls, handles, waits and cancellation checks
    (intrinsics/binding_calls.rs) and values (intrinsics/binding_values.rs). */
-extern void chimi_runtime_native_handle_unreferenced_v1(uint64_t key);
 
 /* The calls the evaluator hands back to C: the process kernel's intrinsics. */
 ChimiControl *chimi_runtime_invoke_native_v1(ChimiRuntime *runtime, ChimiCallable *callable,
@@ -3567,7 +3437,7 @@ static ChimiControl *execute_program_entry(ChimiRuntime *runtime, ChimiNodeFn en
     .carriers = runtime->carriers,
     .carrier_enter = enter_carrier_thread,
   };
-  channel_endpoints_reset();
+  chimi_runtime_reset_counted_handles_v1();
   return chimi_runtime_run_root_v1(runtime, &config);
 }
 

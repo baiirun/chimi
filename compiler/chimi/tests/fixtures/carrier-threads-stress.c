@@ -252,6 +252,8 @@ static ChimiBindingResult *binding_close(ChimiBindingCall *call) {
 /* Handles any thread may use or close, as `slot << 32 | generation`; 0 for none. */
 static _Atomic uint64_t shared_handles[HANDLES];
 
+void chimi_runtime_retain_counted_value(const ChimiValue *value);
+
 /* A copy of shared handle `packed` in the calling carrier's heap, counted as
    a copy of a message would be. */
 static ChimiValue *handle_copy(uint64_t packed) {
@@ -259,7 +261,7 @@ static ChimiValue *handle_copy(uint64_t packed) {
   value->as.handle.slot = (uint32_t)(packed >> 32);
   value->as.handle.generation = (uint32_t)packed;
   value->as.handle.name = resource_type.name;
-  counted_handle_retain(native_handle_key(value->as.handle.slot, value->as.handle.generation));
+  chimi_runtime_retain_counted_value(value);
   return value;
 }
 

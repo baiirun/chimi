@@ -4,7 +4,7 @@
 //! `handle_count_lock`. It is taken after the scheduler's kernel lock and the
 //! test log lock, and nothing under it retains, drops, parks or runs a hook.
 //! Growing the map can run out of memory. With the std allocator the call
-//! returns false and C exits after the lock is released; the standalone
+//! returns false and `counted_handles` exits after the lock is released; the standalone
 //! allocator exits from inside the call with the lock held, which is safe
 //! because no exit handler touches the counts.
 

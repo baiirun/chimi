@@ -17,3 +17,5 @@ KILLED       a removal keeps the key count [lib -- handle_counts] (1s)
 KILLED       the last hole is not cleared [lib -- handle_counts] (1s)
 KILLED       the map grows only at three quarters full [lib -- handle_counts] (1s)
 # result: every mutant killed
+# rerun of "the C reset keeps the counts" after its pattern was fixed (CHI-305 step 5 phase 8, counted handles)
+KILLED       the C reset keeps the counts [lib -- handle_counts] (1s)

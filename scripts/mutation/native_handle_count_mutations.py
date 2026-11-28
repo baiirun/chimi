@@ -10,7 +10,7 @@ Results: scripts/mutation/native_handle_count_results.txt.
 
 CRATE = "compiler/chimi"
 
-R = "runtime/native/runtime.c"
+R = "../../runtime/chimi-runtime/src/counted_handles.rs"
 CALLS = "../../runtime/chimi-runtime/src/intrinsics/binding_calls.rs"
 HANDLES = "../../runtime/chimi-runtime/src/handles.rs"
 
@@ -24,8 +24,10 @@ MUTATIONS = [
     m("a new handle is not counted", [(
         "        chimi_runtime_retain_counted_value(value);\n        value\n", "        value\n")], file=CALLS),
     m("a value never names its handle's key", [(
-        "  if (value->kind == VALUE_NATIVE_HANDLE)\n"
-        "    return native_handle_key(value->as.handle.slot, value->as.handle.generation);\n", "")]),
+        "            ValueKind::NATIVE_HANDLE => {\n"
+        "                let handle = (*value).payload.handle;\n"
+        "                native_handle_key(handle.slot, handle.generation)\n"
+        "            }\n", "")]),
     m("an unreferenced handle is not closed", [(
         "    unsafe { close(slot, key as u32, ptr::null(), ptr::null()) };",
         "    let _ = slot;")], file=CALLS),
@@ -33,6 +35,6 @@ MUTATIONS = [
         "            Some(Slot::Open(live)) if live.generation == generation => Some(live),",
         "            Some(Slot::Open(live)) => Some(live),")], file=HANDLES),
     m("a native key is counted like a channel", [(
-        "static void counted_handle_drop(uint64_t key) {\n  if (!is_native_handle_key(key)) {",
-        "static void counted_handle_drop(uint64_t key) {\n  if (true) {")]),
+        "fn uncount_key(key: u64) {\n    if !is_native_key(key) {",
+        "fn uncount_key(key: u64) {\n    if true {")]),
 ]

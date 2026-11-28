@@ -14,6 +14,7 @@ CRATE = "compiler/chimi"
 
 R = "runtime/native/runtime.c"
 LOCK = "../../runtime/chimi-runtime/src/pthread_locked.rs"
+COUNTED = "../../runtime/chimi-runtime/src/counted_handles.rs"
 LOCK_CALL = "        if unsafe { libc::pthread_mutex_lock(self.mutex.get()) } != 0 {"
 UNLOCK = "        let _unlock = Unlock(self.mutex.get());"
 STRESS = (["runtime_state"], "the_handle_table_counts_across_threads")
@@ -31,7 +32,7 @@ MUTATIONS = [
     m("the lock is never released",
       [(UNLOCK, "")], *STRESS, file=LOCK),
     m("a retain is not counted",
-      [("  if (!chimi_handle_counts_retain_v1(key)) exhausted_memory();",
-        "  (void)key;")],
-      ["runtime_state", "net"]),
+      [("    } else if !chimi_handle_counts_retain_v1(key) {\n        chimi_runtime_exhausted_memory();\n    }\n",
+        "    }\n")],
+      ["net"], file=COUNTED),
 ]

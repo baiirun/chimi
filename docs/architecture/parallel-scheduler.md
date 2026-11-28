@@ -194,7 +194,10 @@ each request (`flush_channel_releases`) and the `take_release` hook (fiber
 ABI 32). Native handle keys are counted in `chimi-runtime`'s
 `handle_counts.rs` (CHI-309 part 2), behind a pthread mutex the Rust side
 takes itself (CHI-305 step 5, phase 0; it was `runtime.c`'s
-`handle_count_lock`). The rest of this section is the
+`handle_count_lock`). Which values count, and which table each key goes
+to, is `chimi-runtime`'s `counted_handles.rs` (CHI-305 step 5, phase 8;
+it was `runtime.c`'s `counted_handle_retain` and `counted_handle_drop`).
+The rest of this section is the
 design as step 2 landed it; the rules about when a retain is counted, and why
 one table rather than per-carrier counts, still hold.
 
@@ -237,7 +240,8 @@ replaced it with the scheduler's `take_release` drain, and only the
 single-threaded simulation still lets a fiber drain another carrier's queue.
 That hides a missing per-carrier drain from the simulation, so the drain has
 its own tests.
-The unlocked `handles_live()` read also assumes that moving a value to
+The unlocked read of the counted-handles flag (`HANDLES_COUNTED` in
+`counted_handles.rs`) also assumes that moving a value to
 another carrier synchronises (the hand-off is a scheduler request), which
 step 3 must keep true.
 

@@ -343,7 +343,7 @@ the drain makes the end `defected`, inside the shutdown protocol.
 A task's record holds its outcome so that `Task.result` can read it again.
 The record has to outlive the task's end for as long as any copy of the
 handle can still be read, and no longer. The scheduler counts task handles
-the way it counts channel endpoints (CHI-308): every `Task` value `runtime.c`
+the way it counts channel endpoints (CHI-308): every `Task` value the runtime
 builds calls `chimi_fiber_handle_retain` with the task's key, and
 `release_allocation`, the loop-pass dead sweep and `copy_forward` adjust the
 count. When the last copy goes, the scheduler releases the task itself.

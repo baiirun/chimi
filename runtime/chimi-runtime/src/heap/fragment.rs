@@ -30,6 +30,7 @@ use super::layout::{
     FRAGMENT_ROOTS, HeapStatus, ListVector, MapNode, RuntimeFragment, RuntimeHeap, Value, ValueKind,
 };
 use super::list;
+use crate::counted_handles::chimi_runtime_retain_counted_value;
 
 unsafe extern "C" {
     /// Prints "Chimi runtime exhausted memory" and exits 70.
@@ -39,8 +40,6 @@ unsafe extern "C" {
     /// Prints "Chimi runtime destroyed a heap with an open region" and exits
     /// 70.
     fn chimi_runtime_heap_destroyed_open() -> !;
-    /// Adds the handle count a copied value holds, if it is a counted handle.
-    fn chimi_runtime_retain_counted_value(value: *const Value);
 }
 
 /// The next owner id a new heap takes; the main heap is owner 1.

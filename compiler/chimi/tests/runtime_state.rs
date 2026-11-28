@@ -37,10 +37,6 @@ const SHARED: &[&str] = &[
     "chimi_runtime_main_heap",
     "chimi_runtime_static_area",
     "chimi_runtime_shared_values",
-    // Whether this execution counted any native handle (an atomic flag, set
-    // once and cleared before the next run); the counts and their lock live
-    // in Rust (chimi-runtime handle_counts_abi.rs).
-    "chimi_runtime_handles_counted",
     // The operation profile's rows, allocated once at startup and counted
     // with atomic adds.
     "chimi_runtime_profile_rows",
