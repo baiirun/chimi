@@ -1624,6 +1624,34 @@ fn native_benchmark_repeats_run_the_entry_afresh_each_time() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
+// A fatal runtime error (process_end.rs) ends the program with its line on
+// stderr and status 70: here, memory runs out under an address-space limit,
+// which only Linux enforces. A sanitized runtime cannot reserve its shadow
+// memory under that limit, so the test needs the plain one.
+#[cfg(target_os = "linux")]
+#[test]
+fn native_exhausted_memory_ends_the_program_with_70() {
+    if sanitized_runtime() {
+        return;
+    }
+    let scratch = scratch_directory("native-exhausted-memory");
+    let executable = build_native(
+        &scratch,
+        "exhausted",
+        "import std/text as Text\npub fn main() -> Int {\n  Text.grapheme_count(Text.repeat(\"x\", 4000000000))\n}\n",
+    );
+    let run = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 600000 && exec \"$0\" --chimi-runner --")
+        .arg(&executable)
+        .output()
+        .expect("run the exhausting program");
+    assert_eq!(run.status.code(), Some(70), "{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "Chimi runtime exhausted memory\n");
+    assert!(run.stdout.is_empty());
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
 // ----- Clock.sleep and the virtual clock (ts-6ccbc9 decision 6) ----------
 
 const CLOCK_IMPORTS: &str = concat!(

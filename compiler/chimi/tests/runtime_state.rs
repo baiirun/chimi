@@ -44,8 +44,6 @@ const SHARED: &[&str] = &[
     // The operation profile's rows, allocated once at startup and counted
     // with atomic adds.
     "chimi_runtime_profile_rows",
-    // Set by the first fatal exit, so only one thread runs exit.
-    "runtime_exiting",
     // The thread-local carrier's offset from the thread pointer, the same
     // on every thread; set once by a constructor before main.
     "chimi_runtime_carrier_tls_offset",

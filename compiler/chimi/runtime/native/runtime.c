@@ -560,25 +560,13 @@ typedef struct {
 #define profile_rows chimi_runtime_profile_rows
 ProfileRow *chimi_runtime_profile_rows;
 
-/* Ends the process for a fatal runtime error, from any carrier thread. exit
-   is not safe to call twice at once, so only the first caller runs it (and
-   its atexit drain of queued console lines); a carrier that fails at the
-   same time ends the process at once with the same code, since it may hold
-   a lock the drain needs. */
-static atomic_flag runtime_exiting = ATOMIC_FLAG_INIT;
-static _Noreturn void runtime_exit(int code) {
-  if (atomic_flag_test_and_set(&runtime_exiting)) _exit(code);
-  exit(code);
-}
-
-static void exhausted_memory(void) { fputs("Chimi runtime exhausted memory\n", stderr); runtime_exit(70); }
-/* The same end for the Rust runtime archive's allocator (chimi-runtime-standalone). */
+/* Ends the process for a fatal runtime error, from any carrier thread; only
+   the first caller runs exit and its console drain (process_end.rs). */
+_Noreturn void chimi_runtime_exit_v1(int32_t code);
+#define runtime_exit chimi_runtime_exit_v1
+/* Reports exhausted memory and exits 70 (process_end.rs). */
 _Noreturn void chimi_runtime_exhausted_memory(void);
-_Noreturn void chimi_runtime_exhausted_memory(void) { exhausted_memory(); runtime_exit(70); }
-_Noreturn void chimi_runtime_list_length_overflow(void);
-_Noreturn void chimi_runtime_list_length_overflow(void) {
-  fputs("Chimi runtime list length overflow\n", stderr); runtime_exit(70);
-}
+#define exhausted_memory chimi_runtime_exhausted_memory
 
 /* Freed blocks of up to SMALL_BLOCK_LIMIT bytes are kept on per-size free lists and
    reused, because a message or a pass allocates and frees many small blocks and the
@@ -849,10 +837,7 @@ static void footprint_seed_process(void);
 static void carriers_create(size_t count) {
   if (count <= 1 || carrier_others) return;
   carrier_others = calloc(count - 1, sizeof(*carrier_others));
-  if (!carrier_others) {
-    fputs("Chimi runtime exhausted memory\n", stderr);
-    runtime_exit(70);
-  }
+  if (!carrier_others) exhausted_memory();
   for (size_t index = 0; index + 1 < count; ++index) carrier_others[index].fiber.heap = &main_heap;
   carrier_count = count;
   chimi_runtime_carrier_mode = 1;
@@ -973,12 +958,6 @@ void *chimi_allocate_v1(size_t count, size_t size);
    it from an inlined wrapper grew a small program by 13 KB, and an out-of-line
    wrapper cost a loop 4% more instructions. */
 static void *allocate(size_t count, size_t size) { return chimi_allocate_v1(count, size); }
-
-/* What the allocator needs from the C that is still here. */
-_Noreturn void chimi_runtime_allocation_overflow(void);
-_Noreturn void chimi_runtime_allocation_overflow(void) {
-  fputs("Chimi runtime allocation overflow\n", stderr); runtime_exit(70);
-}
 
 static AllocationHeader *allocation_header(const void *value) {
   return value ? (AllocationHeader *)value - 1 : NULL;
@@ -2810,10 +2789,6 @@ static RuntimeHeap *heap_create(void) { return chimi_heap_create_v1(carrier); }
 /* Requires: no region of `heap` is open. Frees every allocation the heap owns,
    adopted fragments included, without touching any other heap. */
 static void heap_destroy(RuntimeHeap *heap) { chimi_heap_destroy_v1(carrier, heap); }
-_Noreturn void chimi_runtime_heap_destroyed_open(void);
-_Noreturn void chimi_runtime_heap_destroyed_open(void) {
-  fputs("Chimi runtime destroyed a heap with an open region\n", stderr); runtime_exit(70);
-}
 
 static void *reallocate_bytes(void *value, size_t old_bytes, size_t new_bytes) {
   void *replacement = allocate(new_bytes, 1);
@@ -2842,68 +2817,11 @@ static ChimiControl *new_control(ControlKind kind, ChimiValue *value, const char
 static ChimiControl *success(ChimiValue *value) { return new_control(CONTROL_SUCCESS, value, NULL, -1); }
 static ChimiControl *defect(const char *message, int64_t node) { return new_control(CONTROL_DEFECT, NULL, message, node); }
 
-/* A program without tasks runs main on the host thread, which has no overflow guard
-   of its own: past its stack the program would die with SIGSEGV. Instead each call
-   checks the stack against this address and defects while STACK_HEADROOM_BYTES
-   remain, enough for the runtime frames between two calls and for reporting the
-   defect. An unlimited stack (glibc then reports the end of the previous mapping)
-   is held to STACK_UNLIMITED_BYTES, so the program defects before memory runs
-   out. Finding the bottom reads /proc/self/maps on Linux, so it runs once at
-   startup, not per benchmark repeat. Zero disables the check: on a fiber the guard page catches overflow, and
-   on a host whose stack bounds are unknown nothing better is available. */
-enum { STACK_HEADROOM_BYTES = 256 * 1024 };
-#define STACK_UNLIMITED_BYTES ((uintptr_t)1 << 30)
-
-/* The lowest address of the calling thread's stack, or 0 when it is unknown. */
-static uintptr_t host_stack_bottom(void) {
-#if defined(__APPLE__)
-  pthread_t self = pthread_self();
-  uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(self);
-  size_t size = pthread_get_stacksize_np(self);
-  return size < top ? top - size : 0;
-#elif defined(__linux__)
-  pthread_attr_t attributes;
-  if (pthread_getattr_np(pthread_self(), &attributes) != 0) return 0;
-  void *bottom = NULL;
-  size_t size = 0;
-  int status = pthread_attr_getstack(&attributes, &bottom, &size);
-  pthread_attr_destroy(&attributes);
-  return status == 0 ? (uintptr_t)bottom : 0;
-#else
-  return 0;
-#endif
-}
-
-static void guard_host_stack(void) {
-  uintptr_t bottom = host_stack_bottom();
-  uintptr_t here = (uintptr_t)__builtin_frame_address(0);
-  if (bottom == 0 || here <= bottom || here - bottom <= 2 * (uintptr_t)STACK_HEADROOM_BYTES) return;
-  carrier->host_stack_limit = here - bottom > STACK_UNLIMITED_BYTES ? here - STACK_UNLIMITED_BYTES
-                                                         : bottom + STACK_HEADROOM_BYTES;
-}
-
-/* The carrier count when `--carriers` is not given: one per core this
-   process may run on, at most CARRIERS_MAX. One when the program needs no
-   scheduler, under the virtual clock (time moves only when every carrier is
-   idle), and in the carrier simulation build, whose carriers share one
-   thread. On Linux the cores are those of the process's affinity mask, so
-   `taskset` and container CPU sets are respected. */
-static uint32_t default_carriers(bool virtual_clock) {
-#ifdef CHIMI_CARRIER_SIMULATION
-  (void)virtual_clock;
-  return 1;
-#else
-  if (!CHIMI_REQUIRES_SCHEDULER || virtual_clock) return 1;
-  long cores = 0;
-#ifdef __linux__
-  cpu_set_t allowed;
-  if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) cores = CPU_COUNT(&allowed);
-#endif
-  if (cores <= 0) cores = sysconf(_SC_NPROCESSORS_ONLN);
-  if (cores <= 1) return 1;
-  return cores > CARRIERS_MAX ? CARRIERS_MAX : (uint32_t)cores;
-#endif
-}
+/* The host stack check for a program without tasks, and the carrier count
+   when `--carriers` is not given (process_end.rs). */
+void chimi_runtime_guard_host_stack_v1(void);
+#define guard_host_stack chimi_runtime_guard_host_stack_v1
+uint32_t chimi_runtime_default_carriers_v1(bool virtual_clock, bool simulation);
 
 /* Gives the calling thread carrier `index`, which carriers_create made, and
    then the stack check the main thread has, so a carrier thread does both
@@ -2985,10 +2903,6 @@ static ChimiValue *list_slice(ChimiValue *list, uint32_t from, uint32_t to) {
   return chimi_list_slice_v1(carrier, list, from, to);
 }
 
-static void allocation_graph_inconsistent(void) {
-  fputs("Chimi runtime allocation graph is inconsistent\n", stderr); runtime_exit(70);
-}
-
 static void pointer_stack_push(PointerStack *stack, void *pointer) {
   if (stack->length == stack->capacity) {
     size_t capacity = stack->capacity ? stack->capacity * 2 : 256;
@@ -3004,12 +2918,6 @@ static void pointer_stack_push(PointerStack *stack, void *pointer) {
    by address, moves the marked young chunk allocations into survivor blocks and
    rewrites the roots, frees what it did not reach, and on a full pass sweeps the
    survivors too. These are what it calls back. */
-void chimi_runtime_allocation_graph_inconsistent(void);
-void chimi_runtime_allocation_graph_inconsistent(void) { allocation_graph_inconsistent(); }
-void chimi_runtime_mark_epochs_exhausted(void);
-void chimi_runtime_mark_epochs_exhausted(void) {
-  fputs("Chimi runtime allocation mark epoch exhausted\n", stderr); runtime_exit(70);
-}
 
 #if CHIMI_HEAP_VERIFY
 uint32_t chimi_heap_verify_v1(const AllocationScope *scope, const ChimiValue *value,
@@ -3334,12 +3242,6 @@ static void buffer_utf8(TextBuffer *buffer, uint32_t value) {
     buffer_char(buffer, (char)(0xf0 | value >> 18)); buffer_char(buffer, (char)(0x80 | ((value >> 12) & 0x3f)));
     buffer_char(buffer, (char)(0x80 | ((value >> 6) & 0x3f))); buffer_char(buffer, (char)(0x80 | (value & 0x3f)));
   }
-}
-/* Json.decode builds values from the Rust decoder's tape in
-   runtime/chimi-runtime/src/intrinsics/json.rs, and ends the program here on a
-   tape that breaks the decoder's contract. */
-_Noreturn void chimi_runtime_json_tape_defect_v1(void) {
-  fputs("Chimi runtime: malformed JSON tape\n", stderr); runtime_exit(70);
 }
 
 static ChimiControl *intrinsic_shape_defect(uint32_t call_node);
@@ -3699,7 +3601,7 @@ int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
 #endif
   int32_t refused = chimi_runtime_parse_runner_v1(&runtime, argc, argv, simulation, &options);
   if (refused) return refused;
-  if (!options.carriers_given) runtime.carriers = default_carriers(runtime.virtual_clock);
+  if (!options.carriers_given) runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, simulation);
   /* Before the program runs anything, so carriers 1 and up start zeroed. */
   carriers_create(runtime.carriers);
   refused = chimi_runtime_check_report_paths_v1(&runtime, &options);
