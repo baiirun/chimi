@@ -2960,17 +2960,6 @@ static RuntimeFragment *fragment_duplicate(const RuntimeFragment *source) {
 /* Discards an unadopted fragment, for example a message handed back to its sender. */
 static void fragment_free(RuntimeFragment *fragment) { chimi_fragment_free_v1(carrier, fragment); }
 
-/* The trace label (`<module path>.<identifier>`) of a scheduler name id, which is the
-   `process name` symbol's index plus 1; NULL for an id that names none. */
-static const char *process_name_label(uint64_t name) {
-  if (name == 0 || name > CHIMI_SYMBOL_COUNT ||
-      CHIMI_SYMBOLS[name - 1].kind != CHIMI_SYMBOL_PROCESS_NAME)
-    return NULL;
-  return CHIMI_STRINGS[CHIMI_SYMBOLS[name - 1].name];
-}
-
-
-
 
 /* The telemetry events are Rust (chimi-runtime telemetry.rs), written under
    its own lock, which is taken after the kernel's. */
@@ -3013,21 +3002,10 @@ static ChimiValue *range_value(int64_t start, int64_t end) { return chimi_value_
    every pass. Static values are never collected, copied or freed. decode_constants
    creates all three at startup, before any carrier runs. While carriers run on
    threads, nothing appends to the static area: list_slice copies a constant's
-   window rather than compacting it there. */
-#define shared_values chimi_runtime_shared_values
-ChimiValue *shared_values[3];
-static ChimiValue *shared_value(uint32_t index) {
-  Carrier *const here = carrier;
-  if (!shared_values[index]) {
-    AllocationArea *previous = here->fiber.target;
-    here->fiber.target = &static_area;
-    ChimiValue *value = new_value(index == 0 ? VALUE_VOID : VALUE_BOOLEAN);
-    if (index == 2) value->as.boolean = true;
-    here->fiber.target = previous;
-    shared_values[index] = value;
-  }
-  return shared_values[index];
-}
+   window rather than compacting it there. The values and their table are Rust
+   (chimi-runtime intrinsics/standard.rs). */
+ChimiValue *chimi_runtime_shared_value_v1(uint32_t index);
+static ChimiValue *shared_value(uint32_t index) { return chimi_runtime_shared_value_v1(index); }
 static ChimiValue *void_value(void) { return shared_value(0); }
 /* `bytes` may be NULL when `length` is 0. */
 static ChimiValue *text_from_bytes(const char *bytes, size_t length) { return chimi_value_text_v1(bytes, length); }
@@ -3109,15 +3087,6 @@ uint32_t chimi_runtime_scheduler_request_v1(void *request) {
   return scheduler_request(request);
 }
 
-/* Whether a direct integer root must run node by node: full tracing and profiling
-   both observe every node. */
-int32_t chimi_rt_full_trace(const ChimiRuntime *runtime) { return runtime->full_trace || profile_rows; }
-ChimiControl *chimi_rt_direct_integer_success(ChimiRuntime *runtime, uint32_t node_count,
-                                               int64_t raw) {
-  if (!runtime->silent) take_spans(runtime, node_count);
-  return success(integer_value(raw));
-}
-
 /* The persistent Map tree, which Set shares, and structural order live in
    runtime/chimi-runtime/src/heap/map.rs and compare.rs. */
 int32_t chimi_value_compare_v1(const ChimiValue *left, const ChimiValue *right);
@@ -3152,12 +3121,6 @@ static MapEntries map_entries(const MapNode *root) {
   MapEntries entries;
   entries.nodes = chimi_map_entries_v1(root, &entries.length);
   return entries;
-}
-
-/* The declaration-order ordinal of the constructor named by `symbol`, for
-   structural order in heap/compare.rs. */
-uint32_t chimi_runtime_constructor_ordinal_v1(uint32_t symbol) {
-  return CHIMI_CONSTRUCTORS[CHIMI_SYMBOLS[symbol].constructor].ordinal;
 }
 
 typedef struct { char *data; size_t length; size_t capacity; } TextBuffer;
@@ -3270,18 +3233,8 @@ static void duration_text(int64_t duration, char *text) { chimi_duration_text_v1
 
 static ChimiControl *intrinsic_shape_defect(uint32_t call_node);
 
-/* process_name_label, for the renderer's `<address name>`. */
-const char *chimi_runtime_process_name_label_v1(uint64_t name);
-const char *chimi_runtime_process_name_label_v1(uint64_t name) { return process_name_label(name); }
-
 static ChimiControl *intrinsic_shape_defect(uint32_t call_node) {
   return defect("verified standard function has invalid runtime arguments", call_node);
-}
-
-/* The source location of node `node`, for a rendered cause (intrinsics/causes.rs). */
-const char *chimi_runtime_node_location_v1(int64_t node);
-const char *chimi_runtime_node_location_v1(int64_t node) {
-  return CHIMI_STRINGS[CHIMI_ORIGINS[CHIMI_NODES[node].origin].location];
 }
 
 /* std/process and std/supervisor (docs/architecture/supervised-process-runtime.md,
@@ -3380,9 +3333,6 @@ ChimiControl *chimi_intrinsic_duration_v1(uint32_t intrinsic, ChimiValue **argum
    std/list, in intrinsics/core.rs. */
 ChimiControl *chimi_intrinsic_core_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
                                       uint32_t call_node);
-/* The shared Void, False and True, for the code in Rust. */
-ChimiValue *chimi_runtime_shared_value_v1(uint32_t index) { return shared_value(index); }
-
 /* std/wait is Rust (chimi-runtime intrinsics/waits.rs). A committed inbox event
    takes its message with Process.receive, which is still here. */
 ChimiControl *chimi_runtime_process_receive_v1(ChimiRuntime *runtime, ChimiValue *inbox, uint64_t span,

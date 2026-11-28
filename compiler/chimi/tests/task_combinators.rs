@@ -296,7 +296,7 @@ fn a_root_task_all_failure_reports_its_sibling_causes() {
         ),
     );
     assert!(
-        run.outcome.contains("\\n  suppressed (sibling): expected failure JobError.Broken(8)"),
+        run.outcome.contains("\\n  suppressed (sibling): expected failure JobError.Broken(8) (main.chimi:23)"),
         "{}\n{}",
         run.outcome,
         String::from_utf8_lossy(&run.process.stderr)

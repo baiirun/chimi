@@ -20,7 +20,7 @@ use crate::heap::values::{
     allocate_kind, capture_requirements, decimal_value, float_value, integer_value, json_number_value,
     new_environment, new_value, pointer_value, range_value,
 };
-use crate::intrinsics::standard::{string, symbol, void_value};
+use crate::intrinsics::standard::{chimi_runtime_shared_value_v1, string, symbol, void_value};
 
 /// The decoded module constants, by value id; the evaluator reads them.
 #[unsafe(no_mangle)]
@@ -33,8 +33,6 @@ unsafe extern "C" {
     static CHIMI_NODES: [Node; 0];
     /// The area static values live in (runtime.c).
     static mut chimi_runtime_static_area: AllocationArea;
-    /// The shared Void, False and True, made on first use (runtime.c).
-    fn chimi_runtime_shared_value_v1(index: u32) -> *mut Value;
     fn chimi_runtime_bind_requirement_v1(environment: *mut Environment, name: *const core::ffi::c_char, value: *mut Value);
 }
 

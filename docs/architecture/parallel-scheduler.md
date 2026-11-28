@@ -109,7 +109,9 @@ function-local static, so new state gets an owner when it is added.
   initial-exec thread-local pointer, set by `carrier_thread_enter`.
 - **Shared** (file-scope globals): state every carrier sees.
   - Heaps and constants: `main_heap`, `static_area`, `next_heap_owner` (an
-    atomic counter), `shared_values`, `constant_values`.
+    atomic counter). The shared Void, False and True and the decoded
+    constants' table are Rust statics (chimi-runtime intrinsics/standard.rs
+    and constants.rs), set once at startup before any carrier runs.
   - `next_mark_epoch`. Mark epochs are stamped into allocation headers that
     move with a heap, so a per-carrier counter could repeat an epoch that a
     stale header still holds, and treat a dead allocation as marked. It is one

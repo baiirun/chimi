@@ -1,0 +1,18 @@
+
+# mutation run at 28d873c37ff6887ade97e9e86569b5d9db2d4dde
+# program_tables_mutations.py: 4 mutants against compiler/chimi
+BASELINE ok  [language] (206s)
+TIMEOUT      the shared True is false [language] (664s)
+KILLED       a process name's label is off by one [language] (101s)
+KILLED       every constructor has ordinal 0 [language] (88s)
+SURVIVED     every node has the first node's location [language] (90s)
+# result: FAILED (see SURVIVED/NO-TESTS/STALE/BASELINE)
+# The surviving mutant showed no test pinned a rendered cause's location;
+# a_root_task_all_failure_reports_its_sibling_causes now does (run below).
+# TIMEOUT: with True made false, loops whose condition is True never end.
+
+# mutation run at dd3bcc1914605a918c2952ce3e80698fa74c8ab5
+# program_tables_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [task_combinators -- a_root_task_all_failure_reports_its_sibling_causes] (161s)
+KILLED       every node has the first node's location [task_combinators -- a_root_task_all_failure_reports_its_sibling_causes] (61s)
+# result: every mutant killed
