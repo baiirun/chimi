@@ -22,11 +22,12 @@
 
 use core::mem::size_of;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicI64, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
+use crate::counted_handles::{HANDLES_COUNTED, chimi_runtime_release_counted_value};
 use super::layout::{
     AllocationArea, AllocationHeader, AllocationKind, AllocationScope, AreaRole, Carrier, ProfileRow,
-    RuntimeHeap, SMALL_BLOCK_GRAIN, Value, YOUNG_CHUNK_CAPACITY, YOUNG_CHUNK_LARGEST,
+    RuntimeHeap, SMALL_BLOCK_GRAIN, YOUNG_CHUNK_CAPACITY, YOUNG_CHUNK_LARGEST,
 };
 
 unsafe extern "C" {
@@ -34,8 +35,6 @@ unsafe extern "C" {
     fn chimi_runtime_exhausted_memory() -> !;
     /// Prints "Chimi runtime allocation overflow" and exits 70.
     fn chimi_runtime_allocation_overflow() -> !;
-    /// Drops the handle count a freed value holds, if it is a counted handle.
-    fn chimi_runtime_release_counted_value(value: *const Value);
     /// Carrier `index`, below `chimi_runtime_carrier_count`.
     fn chimi_runtime_carrier_at(index: usize) -> *mut Carrier;
     /// The running carrier, read from runtime.c's thread-local.
@@ -55,8 +54,6 @@ unsafe extern "C" {
     static chimi_runtime_carrier_count: AtomicUsize;
     /// The operation profile's rows, indexed by node; null unless profiling.
     static chimi_runtime_profile_rows: AtomicPtr<ProfileRow>;
-    /// Set once a value of this execution may be a counted handle.
-    static chimi_runtime_handles_counted: AtomicBool;
     /// The process-wide footprints and their peaks with several carrier
     /// threads, which the memory report reads.
     static chimi_runtime_process_footprint_bytes: AtomicI64;
@@ -665,7 +662,7 @@ unsafe fn allocate_block(here: *mut Carrier, heap: *mut RuntimeHeap, area: *mut 
 pub unsafe fn release(here: *mut Carrier, header: *mut AllocationHeader) {
     // SAFETY: the caller's contract.
     unsafe {
-        if chimi_runtime_handles_counted.load(Relaxed) && (*header).kind == AllocationKind::VALUE {
+        if HANDLES_COUNTED.load(Relaxed) && (*header).kind == AllocationKind::VALUE {
             chimi_runtime_release_counted_value(header.add(1).cast());
         }
         let area = (*header).area;

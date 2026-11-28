@@ -1,4 +1,5 @@
-"""Mutants of counting task handles in runtime.c (CHI-264 parts 2 and 3).
+"""Mutants of counting task handles (CHI-264 parts 2 and 3), in chimi-runtime
+counted_handles.rs since CHI-305 step 5 phase 8.
 
 Run: scripts/mutation/mutate.py scripts/mutation/task_handle_mutations.py
 Each mutant must turn the task-release tests red.
@@ -7,7 +8,7 @@ Results: scripts/mutation/task_handle_results.txt.
 
 CRATE = "compiler/chimi"
 
-RUNTIME = "runtime/native/runtime.c"
+RUNTIME = "../../runtime/chimi-runtime/src/counted_handles.rs"
 
 
 def handle(name, edits):
@@ -16,17 +17,22 @@ def handle(name, edits):
 
 MUTATIONS = [
     handle("task handles are not counted", [(
-        "  if (value->kind == VALUE_TASK) return value->as.task | CHIMI_TASK_HANDLE_KEY;\n",
+        "            ValueKind::TASK => (*value).payload.task | TASK_HANDLE_KEY,\n",
         "")]),
     handle("a copied task handle is not retained", [(
-        "  uint64_t key = counted_handle_key(value);\n  if (key) counted_handle_retain(key);\n}",
-        "  uint64_t key = counted_handle_key(value);\n  if (key && !(key & CHIMI_TASK_HANDLE_KEY)) counted_handle_retain(key);\n}")]),
+        "    if key != 0 {\n        count_key(key);",
+        "    if key != 0 && key & TASK_HANDLE_KEY == 0 {\n        count_key(key);")]),
     handle("a freed allocation keeps its task handle counted", [(
-        "  uint64_t key = counted_handle_key(value);\n  if (key) counted_handle_drop(key);\n}",
-        "  uint64_t key = counted_handle_key(value);\n  if (key && !(key & CHIMI_TASK_HANDLE_KEY)) counted_handle_drop(key);\n}")]),
-    handle("a dead task handle in a loop pass is not dropped", [(
-        "      if (handles_live() && header->kind == ALLOCATION_VALUE) {\n        uint64_t key = counted_handle_key((ChimiValue *)(header + 1));\n        if (key) counted_handle_drop(key);",
-        "      if (handles_live() && header->kind == ALLOCATION_VALUE) {\n        uint64_t key = counted_handle_key((ChimiValue *)(header + 1));\n        if (key && !(key & CHIMI_TASK_HANDLE_KEY)) counted_handle_drop(key);")]),
+        "    if key != 0 {\n        uncount_key(key);",
+        "    if key != 0 && key & TASK_HANDLE_KEY == 0 {\n        uncount_key(key);")]),
+    dict(name="a dead task handle in a loop pass is not dropped",
+         file="../../runtime/chimi-runtime/src/heap/young.rs",
+         edits=[("                if handles && (*header).kind == AllocationKind::VALUE {\n",
+                 "                if handles && (*header).kind == AllocationKind::VALUE\n"
+                 "                    && (*header.add(1).cast::<crate::heap::layout::Value>()).kind\n"
+                 "                        != crate::heap::layout::ValueKind::TASK\n"
+                 "                {\n")],
+         targets=["task_release"], filter=""),
     dict(name="the scheduler ignores a task release", file="../../runtime/chimi-fiber/src/scheduler.rs",
          edits=[("                    let _ = self.release_task(TaskId(id));",
                  "                    let _ = id;")],

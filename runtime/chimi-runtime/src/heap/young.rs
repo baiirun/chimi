@@ -16,19 +16,19 @@
 
 use core::mem::size_of;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::Ordering::Relaxed;
+
+use crate::counted_handles::{HANDLES_COUNTED, chimi_runtime_release_counted_value};
 
 use super::allocator::{footprint_add, footprint_sub, heap_add_live, scope_add_live};
 use super::layout::{
-    AllocationArea, AllocationHeader, AllocationKind, AllocationScope, AreaRole, Carrier, SMALL_BLOCK_GRAIN, Value,
+    AllocationArea, AllocationHeader, AllocationKind, AllocationScope, AreaRole, Carrier, SMALL_BLOCK_GRAIN,
     YOUNG_CHUNK_BYTES, YOUNG_CHUNK_CACHE, YOUNG_CHUNK_CAPACITY, YoungChunk,
 };
 
 unsafe extern "C" {
     /// Prints "Chimi runtime exhausted memory" and exits 70.
     fn chimi_runtime_exhausted_memory() -> !;
-    /// Drops the handle count a freed value holds, if it is a counted handle.
-    fn chimi_runtime_release_counted_value(value: *const Value);
     /// Records an emptied chunk's allocations, `data` up to `used`, for the
     /// collector's oracle; called only when [`chimi_runtime_heap_verify`].
     fn chimi_runtime_heap_verify_chunk(data: *const u8, used: *const u8);
@@ -39,8 +39,6 @@ unsafe extern "C" {
     /// the boundary reads garbage, or fails as a use after free under
     /// AddressSanitizer.
     static chimi_runtime_poison_young_chunks: bool;
-    /// Set once a value of this execution may be a counted handle.
-    static chimi_runtime_handles_counted: AtomicBool;
 }
 
 const HEADER: usize = size_of::<AllocationHeader>();
@@ -198,7 +196,7 @@ pub unsafe fn reset_chunks(here: *mut Carrier, scope: *mut AllocationScope, keep
             return;
         }
         (*(*scope).last_chunk).used = (*scope).bump;
-        let handles = chimi_runtime_handles_counted.load(Relaxed);
+        let handles = HANDLES_COUNTED.load(Relaxed);
         let mut dead_bytes = 0usize;
         let mut dead_count = 0usize;
         let mut chunk = first;

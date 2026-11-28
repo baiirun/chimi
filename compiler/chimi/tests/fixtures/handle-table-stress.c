@@ -63,9 +63,13 @@ static _Atomic bool producer_done;
 
 /* The table counts native handle keys (channel and task keys are the
    scheduler's). The keys here name no open handle, so these retain and drop
-   them in the table directly, without counted_handle_drop's close. */
-static void table_retain(uint64_t key) { native_handle_retain(key | NATIVE_HANDLE_KEY); }
-static bool table_drop(uint64_t key) { return native_handle_release(key | NATIVE_HANDLE_KEY); }
+   them in the table directly, without the close a value's last drop runs
+   (chimi-runtime counted_handles.rs). */
+bool chimi_handle_counts_retain_v1(uint64_t key);
+bool chimi_handle_counts_drop_v1(uint64_t key);
+#define NATIVE_HANDLE_KEY (UINT64_C(1) << 62)
+static void table_retain(uint64_t key) { CHECK(chimi_handle_counts_retain_v1(key | NATIVE_HANDLE_KEY), "no memory for key %" PRIu64, key); }
+static bool table_drop(uint64_t key) { return chimi_handle_counts_drop_v1(key | NATIVE_HANDLE_KEY); }
 
 /* Thread `thread`'s own key number `index`, far from the anchored keys. */
 static uint64_t own_key(int thread, uint64_t index) {
@@ -128,7 +132,7 @@ static void *consumer(void *unused) {
 int main(void) {
   /* A count left from an earlier execution is forgotten when the next starts. */
   table_retain(KEYS + 1);
-  channel_endpoints_reset();
+  chimi_runtime_reset_counted_handles_v1();
   CHECK(chimi_handle_counts_len_v1() == 0, "%zu keys outlived the reset", chimi_handle_counts_len_v1());
   for (uint64_t key = 1; key <= KEYS; ++key) table_retain(key);
   pthread_t threads[2];

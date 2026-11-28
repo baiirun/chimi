@@ -23,6 +23,8 @@ mod duration_abi;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod constants;
 #[cfg(all(feature = "runtime-c", unix))]
+pub mod counted_handles;
+#[cfg(all(feature = "runtime-c", unix))]
 pub mod eval;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod outcome;

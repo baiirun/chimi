@@ -1,10 +1,9 @@
-# mutation run at 0138c06445773406a8fbc053bfec478e68ded9c3
+# mutation run at e3e40ed47ef18afd63a5cdb4077aca8f1d120a93
 # handle_table_mutations.py: 4 mutants against compiler/chimi
-BASELINE ok  [runtime_state -- the_handle_table_counts_across_threads] (147s)
-BASELINE ok  [runtime_state net] (10s)
-KILLED       the counts are reached without the lock [runtime_state -- the_handle_table_counts_across_threads] (59s)
-KILLED       a granted lock aborts [runtime_state -- the_handle_table_counts_across_threads] (58s)
-TIMEOUT      the lock is never released [runtime_state -- the_handle_table_counts_across_threads] (655s)
-KILLED       a retain is not counted [runtime_state net] (66s)
+BASELINE ok  [runtime_state -- the_handle_table_counts_across_threads] (184s)
+BASELINE ok  [net] (4s)
+KILLED       the counts are reached without the lock [runtime_state -- the_handle_table_counts_across_threads] (68s)
+KILLED       a granted lock aborts [runtime_state -- the_handle_table_counts_across_threads] (64s)
+TIMEOUT      the lock is never released [runtime_state -- the_handle_table_counts_across_threads] (664s)
+KILLED       a retain is not counted [net] (95s)
 # result: every mutant killed
-# The never-released mutant deadlocks the fixture, so it ends as TIMEOUT.

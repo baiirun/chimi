@@ -8,11 +8,13 @@
 //!
 //! Also the counted handle values the channel and task intrinsics make: a
 //! Task, Receiver, Completion or Sender value counts as a live reference to
-//! its task or channel, in `runtime.c`'s handle counts.
+//! its task or channel, in the scheduler's handle counts
+//! (`crate::counted_handles`).
 
 use core::ffi::c_void;
 use core::ptr;
 
+use crate::counted_handles::chimi_runtime_retain_counted_value;
 use crate::heap::allocator::current_carrier;
 use crate::heap::layout::{Capability, CarriedCapability, Scheduler, SchedulerRequest, Value, ValueKind};
 use crate::heap::transfer;
@@ -20,8 +22,6 @@ use crate::heap::values::new_value;
 use crate::scheduler;
 
 unsafe extern "C" {
-    /// Counts `value` as a live reference when it is a counted handle.
-    fn chimi_runtime_retain_counted_value(value: *const Value);
     fn chimi_runtime_exhausted_memory() -> !;
 }
 

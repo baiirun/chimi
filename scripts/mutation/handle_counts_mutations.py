@@ -38,7 +38,7 @@ MUTATIONS = [
       "        self.entries.iter_mut().for_each(|entry| *entry = Entry::default());",
       ""),
     m("the C reset keeps the counts",
-      "    unsafe { COUNTS.with(HandleCounts::reset) }",
+      "    COUNTS.with(HandleCounts::reset)\n",
       "",
       file=COUNTS_ABI),
     m("a probe runs off the end instead of wrapping",

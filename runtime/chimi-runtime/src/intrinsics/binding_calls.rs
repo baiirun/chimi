@@ -32,6 +32,7 @@ use core::ffi::{c_int, c_void};
 use core::ptr;
 
 use super::standard::{defect, symbol};
+use crate::counted_handles::{NATIVE_HANDLE_KEY, chimi_runtime_retain_counted_value};
 use crate::handles_abi::{
     CLOSE_NOT_OPEN, ChimiHandleRelease, chimi_handles_close_v1, chimi_handles_count_v1, chimi_handles_end_v1,
     chimi_handles_hold_v1, chimi_handles_is_open_v1, chimi_handles_let_go_v1, chimi_handles_open_v1,
@@ -45,7 +46,6 @@ unsafe extern "C" {
     /// The program's bindings (program data), `CHIMI_BINDING_COUNT` of them.
     static CHIMI_BINDINGS: [Binding; 0];
     static CHIMI_BINDING_COUNT: u32;
-    fn chimi_runtime_retain_counted_value(value: *const Value);
     fn chimi_runtime_exhausted_memory() -> !;
     fn abort() -> !;
 }
@@ -58,9 +58,6 @@ const WAIT_CLOSED: c_int = 3;
 const READABLE: c_int = 1;
 const WRITABLE: c_int = 2;
 const NO_HANDLE: u32 = u32::MAX;
-/// The high bit of a counted native handle's key (runtime.c's
-/// `NATIVE_HANDLE_KEY`).
-const NATIVE_HANDLE_KEY: u64 = 1 << 62;
 
 /// A pthread mutex in a static, for the C stress harness to take too.
 #[repr(transparent)]

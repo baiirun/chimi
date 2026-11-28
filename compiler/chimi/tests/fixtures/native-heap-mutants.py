@@ -78,15 +78,10 @@ MUTANTS = [
      "      if (allocation_scope_collect(&passes, state, NULL) != HEAP_OK) {",
      "      if (!CHIMI_REQUIRES_SCHEDULER && allocation_scope_collect(&passes, state, NULL) != HEAP_OK) {", E2E),
     # The channel counts moved to the scheduler in CHI-308 step 1
-    # (scripts/mutation/handle_count_mutations.py mutates them there).
-    ("endpoint-copy-not-counted", "an endpoint copy in transit is a reference",
-     "  uint64_t key = counted_handle_key(value);\n  if (key) counted_handle_retain(key);\n}",
-     "  uint64_t key = counted_handle_key(value);\n  (void)key;\n}", RELEASE),
-    ("never-queue-release", "dropped channels free their queued messages",
-     "    chimi_fiber_handle_drop(key);\n    return;\n", "    return;\n", RELEASE),
-    ("endpoint-free-not-counted", "dropped channels free their queued messages",
-     "  uint64_t key = counted_handle_key(value);\n  if (key) counted_handle_drop(key);\n}",
-     "  uint64_t key = counted_handle_key(value);\n  (void)key;\n}", RELEASE),
+    # (scripts/mutation/handle_count_mutations.py mutates them there), and
+    # which values count, with the calls into the scheduler's counts, to
+    # chimi-runtime counted_handles.rs in CHI-305 step 5 phase 8
+    # (scripts/mutation/handle_count_c_mutations.py).
     ("no-task-context-hook", "an unrun child's captures are freed",
      "    .release_task_context = chimi_runtime_release_task_context_v1,\n", "", RELEASE),
     # The small-block cache is Rust since CHI-305 step 5 phase 1; its
