@@ -721,10 +721,18 @@ typedef struct {
   bool console_lock_held;
 } Carrier;
 
-/* Carrier 0 is the main thread's and runs every fiber until more carriers are
-   created; the others are allocated once, by carriers_create, before any
-   carrier thread starts, and live until exit. */
-static Carrier carrier_first = {.fiber = {.heap = &main_heap}};
+/* The carriers' records, their count and how they run are Rust's
+   (chimi-runtime carriers.rs): carrier 0 is the main thread's and runs every
+   fiber until more carriers are created; the others are allocated once, by
+   carriers_create, before any carrier thread starts, and live until exit.
+   Which carrier a thread runs stays here, as a thread-local. */
+extern Carrier chimi_runtime_carrier_first;
+#define carrier_first chimi_runtime_carrier_first
+extern size_t chimi_runtime_carrier_count;
+#define carrier_count chimi_runtime_carrier_count
+Carrier *chimi_runtime_carrier_at(size_t index);
+#define carrier_at chimi_runtime_carrier_at
+void chimi_runtime_carriers_create_v1(size_t count, bool simulation);
 
 #ifdef CHIMI_CARRIER_SIMULATION
 /* A test build (parallel-scheduler.md, "Runtime state by owner"): every fiber
@@ -733,29 +741,22 @@ static Carrier carrier_first = {.fiber = {.heap = &main_heap}};
    once N carriers run. It finds a pointer into a carrier kept across a park and
    a field filed as carrier state that must follow the fiber. Since an
    allocation is often freed on the other carrier, it also exercises the
-   counters' signed deltas. */
-static Carrier carrier_second = {.fiber = {.heap = &main_heap}};
-static Carrier *carrier_others = &carrier_second;
-#define carrier_count chimi_runtime_carrier_count
-size_t chimi_runtime_carrier_count = 2;
-/* How the carriers run, for the Rust allocator's footprint accounting
-   (heap/allocator.rs): 0 one carrier, 1 several carrier threads, 2 this
+   counters' signed deltas. carriers_create makes the second carrier whatever
+   count it is given, and runs before anything allocates: the Rust allocator
+   reads the carrier through the thread-local below unless the mode says
    simulation. */
-uint8_t chimi_runtime_carrier_mode = 2;
-/* Unused here (the simulation's `carrier` is a plain pointer), but the Rust
-   allocator names it on Linux; see the threaded build's. */
+#define CARRIER_SIMULATION true
+/* Never set here, since the simulation's `carrier` is a plain pointer and the
+   Rust allocator asks for it instead (heap/allocator.rs, current_carrier), but
+   it names this on Linux; see the threaded build's. */
 intptr_t chimi_runtime_carrier_tls_offset;
 static Carrier *carrier = &carrier_first;
-
-static Carrier *carrier_at(size_t index) { return index == 0 ? &carrier_first : &carrier_others[index - 1]; }
 
 static void carrier_bind(Carrier *chosen) {
   chosen->thread = pthread_self();
   chosen->bound = true;
   carrier = chosen;
 }
-
-static void carriers_create(size_t count) { (void)count; }
 
 /* Continues on the carrier other than `parked`. */
 static void carrier_migrate(Carrier *parked) {
@@ -812,13 +813,7 @@ __attribute__((noinline)) static Carrier *carrier_current(void) {
 }
 #endif
 #define carrier (carrier_current())
-static Carrier *carrier_others;
-#define carrier_count chimi_runtime_carrier_count
-size_t chimi_runtime_carrier_count = 1;
-/* As in the simulation: 0 one carrier, 1 several carrier threads. */
-uint8_t chimi_runtime_carrier_mode = 0;
-
-static Carrier *carrier_at(size_t index) { return index == 0 ? &carrier_first : &carrier_others[index - 1]; }
+#define CARRIER_SIMULATION false
 
 /* Makes `chosen` the calling thread's carrier. A carrier thread binds once,
    through carrier_thread_enter, before it runs anything that allocates; the
@@ -829,23 +824,13 @@ static void carrier_bind(Carrier *chosen) {
   carrier_this_thread = chosen;
 }
 
-static void footprint_seed_process(void);
-
-/* Sizes the carriers at `count`, at least 1. Called once, on the main thread,
-   before any carrier thread starts and before anything runs on carrier 1 or
-   later, so those carriers start zeroed. */
-static void carriers_create(size_t count) {
-  if (count <= 1 || carrier_others) return;
-  carrier_others = calloc(count - 1, sizeof(*carrier_others));
-  if (!carrier_others) exhausted_memory();
-  for (size_t index = 0; index + 1 < count; ++index) carrier_others[index].fiber.heap = &main_heap;
-  carrier_count = count;
-  chimi_runtime_carrier_mode = 1;
-  footprint_seed_process();
-}
-
 static void carrier_migrate(Carrier *parked) { (void)parked; }
 #endif
+
+/* Sizes the carriers at `count`, at least 1 (two in the simulation). Called
+   once, on the main thread, before any carrier thread starts and before
+   anything runs on carrier 1 or later, so those carriers start zeroed. */
+static void carriers_create(size_t count) { chimi_runtime_carriers_create_v1(count, CARRIER_SIMULATION); }
 
 /* Sums every carrier's counters into the process's, with the largest peak of
    each; footprint_bytes includes the young bytes still deferred. A carrier
@@ -901,20 +886,13 @@ void chimi_footprint_add_v1(Carrier *here, size_t bytes);
 void chimi_footprint_sub_v1(Carrier *here, size_t bytes);
 void chimi_fragment_footprint_add_v1(Carrier *here, size_t bytes);
 void chimi_fragment_footprint_sub_v1(Carrier *here, size_t bytes);
-void chimi_footprint_seed_process_v1(Carrier *first);
 static void footprint_add(size_t bytes) { chimi_footprint_add_v1(carrier, bytes); }
 static void footprint_sub(size_t bytes) { chimi_footprint_sub_v1(carrier, bytes); }
 static void fragment_footprint_add(size_t bytes) { chimi_fragment_footprint_add_v1(carrier, bytes); }
 static void fragment_footprint_sub(size_t bytes) { chimi_fragment_footprint_sub_v1(carrier, bytes); }
-#ifndef CHIMI_CARRIER_SIMULATION
-/* Starts the process-wide counters from carrier 0 (carriers_create). */
-static void footprint_seed_process(void) { chimi_footprint_seed_process_v1(&carrier_first); }
-#endif
 
 /* What the Rust allocator needs from here. */
 const bool chimi_runtime_small_block_cache = CHIMI_SMALL_BLOCK_CACHE;
-Carrier *chimi_runtime_carrier_at(size_t index);
-Carrier *chimi_runtime_carrier_at(size_t index) { return carrier_at(index); }
 /* The running carrier, for the Rust allocator where it cannot read the
    thread-local itself (other platforms, and the simulation). */
 Carrier *chimi_runtime_current_carrier(void);
@@ -3445,6 +3423,9 @@ int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
   /* A fatal runtime error exits from wherever it is; queued console lines still
      go out. A second stop signal (chimi_runtime_end_by_signal_v1) skips this and drops them. */
   carrier_bind(&carrier_first);
+  /* The simulation's second carrier exists from the start; the threaded
+     build sizes its carriers once the runner's arguments are read. */
+  if (CARRIER_SIMULATION) carriers_create(2);
   atexit(chimi_runtime_console_drain_v1);
   struct timespec identity_time;
   clock_gettime(CLOCK_REALTIME, &identity_time);
@@ -3464,14 +3445,10 @@ int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
   ChimiRunnerOptions options = {.test_index = -1};
   decode_constants();
   if (!CHIMI_REQUIRES_SCHEDULER) guard_host_stack();
-#ifdef CHIMI_CARRIER_SIMULATION
-  const bool simulation = true;
-#else
-  const bool simulation = false;
-#endif
-  int32_t refused = chimi_runtime_parse_runner_v1(&runtime, argc, argv, simulation, &options);
+  int32_t refused = chimi_runtime_parse_runner_v1(&runtime, argc, argv, CARRIER_SIMULATION, &options);
   if (refused) return refused;
-  if (!options.carriers_given) runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, simulation);
+  if (!options.carriers_given)
+    runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, CARRIER_SIMULATION);
   /* Before the program runs anything, so carriers 1 and up start zeroed. */
   carriers_create(runtime.carriers);
   refused = chimi_runtime_check_report_paths_v1(&runtime, &options);

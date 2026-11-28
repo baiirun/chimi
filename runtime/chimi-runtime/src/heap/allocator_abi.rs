@@ -65,12 +65,3 @@ pub unsafe extern "C" fn chimi_fragment_footprint_sub_v1(here: *mut Carrier, byt
     unsafe { allocator::fragment_footprint_sub(here, bytes) }
 }
 
-/// [`allocator::seed_process_footprint`].
-///
-/// # Safety
-/// As for `seed_process_footprint`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_footprint_seed_process_v1(first: *mut Carrier) {
-    // SAFETY: the caller's contract.
-    unsafe { allocator::seed_process_footprint(first) }
-}

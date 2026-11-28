@@ -18,8 +18,8 @@ def m(name, old, new, file=PROCESS_END):
 
 MUTATIONS = [
     m("a given count is replaced by the default",
-      "  if (!options.carriers_given) runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, simulation);",
-      "  runtime.carriers = chimi_runtime_default_carriers_v1(runtime.virtual_clock, simulation);", C),
+      "  if (!options.carriers_given)\n    runtime.carriers =",
+      "  if (true)\n    runtime.carriers =", C),
     m("the virtual clock takes a carrier per core",
       "    if simulation || !crate::scheduler::requires_scheduler() || virtual_clock {",
       "    if simulation || !crate::scheduler::requires_scheduler() || (virtual_clock && false) {"),
