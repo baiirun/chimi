@@ -29,11 +29,9 @@ use crate::heap::allocator::current_carrier;
 use crate::heap::list;
 use crate::heap::values::{new_value, text_value};
 use crate::scheduler::process_request;
+use crate::intrinsics::standard::process_name_label;
 
 unsafe extern "C" {
-    /// The trace label of a scheduler name id, or null for an id that names
-    /// no `process name`.
-    fn chimi_runtime_process_name_label_v1(name: u64) -> *const c_char;
     /// Prints "Chimi runtime exhausted memory" and exits 70.
     fn chimi_runtime_exhausted_memory() -> !;
 }
@@ -296,7 +294,7 @@ unsafe fn start_error(status: u32, name: u64, function: &[u8], node: i64) -> *mu
             }
             Scheduler::RESPONSE_STOPPED => failure(standard_value(StandardConstructor::START_STOPPED, &[])),
             Scheduler::RESPONSE_NAME_TAKEN => {
-                let label = chimi_runtime_process_name_label_v1(name);
+                let label = process_name_label(name);
                 let label = if label.is_null() { c"" } else { CStr::from_ptr(label) };
                 let text = text_value(label.as_ptr(), label.count_bytes());
                 failure(standard_value(StandardConstructor::START_NAME_TAKEN, &[text]))

@@ -20,13 +20,11 @@ use super::layout::{Field, MapNode, Value, ValueKind};
 use super::list;
 use super::map;
 use crate::decimal_abi::{ChimiDecimal, chimi_decimal_compare_v1};
+use crate::intrinsics::standard::constructor_ordinal;
 
 unsafe extern "C" {
     /// Prints "Chimi runtime exhausted memory" and exits 70.
     fn chimi_runtime_exhausted_memory() -> !;
-    /// The declaration-order ordinal of the constructor named by the
-    /// program symbol `symbol`.
-    fn chimi_runtime_constructor_ordinal_v1(symbol: u32) -> u32;
 }
 
 const INLINE_STEPS: usize = 32;
@@ -245,8 +243,8 @@ pub unsafe fn compare(left_root: *const Value, right_root: *const Value) -> i32 
                 }
                 ValueKind::CONSTRUCTED => {
                     order = order_of(
-                        chimi_runtime_constructor_ordinal_v1(l.constructed.constructor),
-                        chimi_runtime_constructor_ordinal_v1(r.constructed.constructor),
+                        constructor_ordinal(l.constructed.constructor),
+                        constructor_ordinal(r.constructed.constructor),
                     );
                     if order == 0 {
                         for index in (0..l.constructed.length as usize).rev() {

@@ -25,12 +25,7 @@ use crate::heap::layout::{
 };
 use crate::heap::list;
 use crate::heap::values::{allocate_kind, integer_value, new_control, new_value, new_value_slots, text_value};
-
-unsafe extern "C" {
-    /// The source location of the program's node `node` (`runtime.c`, which
-    /// keeps the node tables until dispatch moves).
-    fn chimi_runtime_node_location_v1(node: i64) -> *const c_char;
-}
+use crate::intrinsics::standard::node_location;
 
 /// The cause's fields, in order.
 struct Slot;
@@ -434,7 +429,7 @@ impl Writer {
         // SAFETY: the caller's contract; `node` is a node of the program.
         unsafe {
             self.text(b" (");
-            self.text(CStr::from_ptr(chimi_runtime_node_location_v1(node)).to_bytes());
+            self.text(CStr::from_ptr(node_location(node)).to_bytes());
             self.text(b")");
         }
     }

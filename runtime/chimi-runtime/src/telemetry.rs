@@ -13,7 +13,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 
 use crate::heap::layout::{Callable, Control, ControlKind, Node, Origin, Runtime, SchedulerTraceEvent, Trace};
-use crate::intrinsics::standard::{string, symbol};
+use crate::intrinsics::standard::{process_name_label, string, symbol};
 use crate::pthread_locked::PthreadLocked;
 
 unsafe extern "C" {
@@ -23,8 +23,6 @@ unsafe extern "C" {
     static CHIMI_TRACE_MODULES: *const c_char;
     /// The execution clock, in nanoseconds since its origin.
     fn chimi_fiber_now() -> i64;
-    /// The name a process name symbol (its index plus one) spells, or null.
-    fn chimi_runtime_process_name_label_v1(name: u64) -> *const c_char;
 }
 
 /// Held while one event is written.
@@ -382,7 +380,7 @@ unsafe fn process_fields(out: &Out, runtime: *const Runtime, event: &SchedulerTr
         out.key(b"time_ns");
         out.signed(event.time);
         out.word(b"cause", process_cause_word(event));
-        out.word(b"name", chimi_runtime_process_name_label_v1(event.name));
+        out.word(b"name", process_name_label(event.name));
         let address: *const c_char = match event.address_kind {
             Trace::ADDRESS_NAMED if send => c"named".as_ptr(),
             Trace::ADDRESS_DIRECT if send => c"direct".as_ptr(),

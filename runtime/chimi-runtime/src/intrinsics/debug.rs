@@ -19,11 +19,9 @@ use crate::heap::layout::{ADDRESS_TEST, CallableKind, Field, StandardConstructor
 use crate::heap::values::text_value;
 use crate::heap::{json_number, list, map};
 use crate::{duration, float, timestamp};
+use crate::intrinsics::standard::process_name_label;
 
 unsafe extern "C" {
-    /// The `<module path>.<identifier>` label of a scheduler name id, or
-    /// null for an id that names no process name.
-    fn chimi_runtime_process_name_label_v1(name: u64) -> *const c_char;
     /// Prints "Chimi runtime exhausted memory" and exits 70.
     fn chimi_runtime_exhausted_memory() -> !;
 }
@@ -379,7 +377,7 @@ impl Renderer {
                     let address = payload.address;
                     let label: Option<&[u8]> = match address.kind {
                         ADDRESS_NAMED => {
-                            let label = chimi_runtime_process_name_label_v1(address.target);
+                            let label = process_name_label(address.target);
                             (!label.is_null()).then(|| c_bytes(label))
                         }
                         ADDRESS_TEST => Some(b"test"),

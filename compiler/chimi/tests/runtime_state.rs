@@ -26,11 +26,11 @@ const SHARED: &[&str] = &[
     // thread by construction). The carriers' records, their count and how
     // they run are Rust's (chimi-runtime carriers.rs).
     "carrier_this_thread",
-    // Heaps and values every fiber shares (the decoded constants' table is
-    // Rust's, in chimi-runtime constants.rs).
+    // The heaps every fiber shares (the decoded constants' table and the
+    // shared Void, False and True are Rust's, in chimi-runtime constants.rs
+    // and intrinsics/standard.rs).
     "chimi_runtime_main_heap",
     "chimi_runtime_static_area",
-    "chimi_runtime_shared_values",
     // The operation profile's rows, allocated once at startup and counted
     // with atomic adds.
     "chimi_runtime_profile_rows",

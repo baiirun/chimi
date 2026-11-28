@@ -1800,6 +1800,35 @@ pub unsafe extern "C" fn chimi_runtime_take_spans_v1(runtime: *mut Runtime, coun
     unsafe { take_spans(runtime, count) }
 }
 
+/// Whether a direct integer root must run node by node: full tracing and
+/// profiling both observe every node. Compiled code asks before it takes
+/// the direct path.
+///
+/// # Safety
+/// `runtime` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimi_rt_full_trace(runtime: *const Runtime) -> i32 {
+    // SAFETY: the caller's contract.
+    i32::from(unsafe { (*runtime).full_trace } || !profile_rows().is_null())
+}
+
+/// The direct path's result: `raw` as a success, after taking the spans
+/// its `node_count` nodes would have used, so later spans number the same
+/// either way.
+///
+/// # Safety
+/// Runs on a fiber that may allocate; `runtime` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimi_rt_direct_integer_success(runtime: *mut Runtime, node_count: u32, raw: i64) -> *mut Control {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if !(*runtime).silent {
+            take_spans(runtime, u64::from(node_count));
+        }
+        success(integer_value(ValueKind::INTEGER, raw))
+    }
+}
+
 /// [`begin`] for a node still in `runtime.c`; writes the frame's profile
 /// state to `outer` and returns its span.
 ///

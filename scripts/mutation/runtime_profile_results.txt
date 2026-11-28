@@ -24,3 +24,9 @@ KILLED       ties are written fewest evaluations first [cli -- native_profile_co
 BASELINE ok  [cli -- native_profile_counts_evaluations_and_allocations_per_operation] (154s)
 KILLED       a profile adds up benchmark repeats [cli -- native_profile_counts_evaluations_and_allocations_per_operation] (56s)
 # result: every mutant killed
+
+# mutation run at 28d873c37ff6887ade97e9e86569b5d9db2d4dde
+# runtime_profile_mutations.py: 1 mutants against compiler/chimi
+BASELINE ok  [cli -- native_profile_counts_evaluations_and_allocations_per_operation] (65s)
+KILLED       profiling leaves direct integer roots on [cli -- native_profile_counts_evaluations_and_allocations_per_operation] (59s)
+# result: every mutant killed
