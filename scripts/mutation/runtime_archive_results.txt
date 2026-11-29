@@ -1,0 +1,9 @@
+# runtime_archive_mutations.py, CHI-305 step 6, fourth PR (no earlier results file was kept).
+BASELINE ok  [cli -- runtime] (79s)
+KILLED       prebuilt archive used whatever its key [cli -- runtime] (24s)
+KILLED       prebuilt archive never used [cli -- runtime] (24s)
+STALE        key ignores the C compiler identity: edit text occurs 2 times in src/backend/runtime_archive_key.rs
+KILLED       build script skips prebuilding [cli -- runtime] (57s)
+KILLED       build script keys a different source than the compiler embeds [cli -- runtime] (53s)
+KILLED       fallback still compiles but is not cached [cli -- runtime] (67s)
+# The STALE entry is not from this change: its edit text already occurs twice on main.

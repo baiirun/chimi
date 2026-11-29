@@ -19,3 +19,7 @@ BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario OB01 --thr
 KILLED       OB02: boundaries mode runs the scheduler in full mode [cargo run --quiet --bin chimi-process-lab -- --scenario OB02 --through U5] (56s)
 KILLED       OB01: trace off still traces the scheduler [cargo run --quiet --bin chimi-process-lab -- --scenario OB01 --through U5] (56s)
 # result: every mutant killed
+
+# Rerun after the process kernel moved to program data and the C runtime became one archive (CHI-305 step 6, fourth PR):
+BASELINE ok  [cargo run --quiet --bin chimi-process-lab -- --scenario MF06 --through U5] (162s)
+KILLED       MF06: every program links the process kernel [cargo run --quiet --bin chimi-process-lab -- --scenario MF06 --through U5] (26s)
