@@ -1,0 +1,63 @@
+// The outcome Resource.scoped drops is kept on the winner's cause: a use
+// failure a release failure replaced is a `Displaced` suppressed cause, and
+// a success that loses leaves nothing behind.
+import std/cause as Cause.{Cause}
+import std/list as List
+import std/resource as Resource
+import std/result as Result
+import std/text as Text
+import std/test as Test
+
+enum PoolError {
+  Released(handle: Int)
+  Used(handle: Int)
+}
+
+fn give_back(handle: Int) -> Void {
+  case handle {
+    7 -> Failure(PoolError.Released(handle))
+    _ -> Void
+  }
+}
+
+fn run(handle: Int, use_fails: Bool) -> Int {
+  Resource.scoped(
+    fn() { handle },
+    give_back,
+    fn(held) {
+      case use_fails {
+        True -> Failure(PoolError.Used(held))
+        False -> held
+      }
+    },
+  )
+}
+
+fn reason(cause: Cause) -> Text {
+  case Cause.reason(cause) {
+    Some(Cause.Suppression.Cleanup) -> "cleanup"
+    Some(Cause.Suppression.Sibling) -> "sibling"
+    Some(Cause.Suppression.Displaced) -> "displaced"
+    None -> "none"
+  }
+}
+
+fn suppressed(handle: Int, use_fails: Bool) -> Text {
+  case Cause.of(Result.capture(fn() { run(handle, use_fails) })) {
+    Some(cause) -> Cause.suppressed(cause)
+    |> List.map(fn(lost) {
+      "${reason(lost)}: ${Cause.summary(lost)}"
+    })
+    |> Text.join(", ")
+    None -> "no cause"
+  }
+}
+
+test "losing outcome is suppressed" {
+  // A replaced use failure is displaced; a replaced success, or a use failure
+  // after a clean release, leaves nothing.
+  Test.assert_equal(
+    [suppressed(7, True), suppressed(7, False), suppressed(4, True)],
+    ["displaced: PoolError.Used(7)", "", ""],
+  )
+}

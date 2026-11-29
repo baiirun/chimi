@@ -40,10 +40,13 @@ impl CauseKind {
 /// Why a cause sits in another's suppressed list; the code `std/cause.reason`
 /// maps to its `Suppression` variant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(dead_code)] // The interpreter has no tasks; the native runtime produces Sibling (CHI-205).
 pub(super) enum Suppression {
+    /// A `Resource.scoped` release that lost to its use.
     Cleanup = 0,
+    /// The interpreter has no tasks; the native runtime produces it (CHI-205).
+    #[allow(dead_code)]
     Sibling = 1,
+    /// A `Resource.scoped` use that its release replaced.
     Displaced = 2,
 }
 
@@ -118,7 +121,6 @@ impl Cause {
         self
     }
 
-    #[allow(dead_code)] // The interpreter has no tasks; the native runtime produces Sibling (CHI-205).
     pub(super) fn with_suppressed(&self, mut suppressed: Self, reason: Suppression) -> Self {
         suppressed.reason = Some(reason);
         let mut cause = self.clone();

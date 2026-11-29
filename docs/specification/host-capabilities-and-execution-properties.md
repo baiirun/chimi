@@ -123,9 +123,13 @@ the resolved operation and runtime trace rather than a callable row.
 `process_utf8_lines` opens and closes the resource internally and passes text,
 not a raw handle, to its callback. Cleanup completes before any success,
 expected failure, defect, or cancellation leaves the boundary. A close failure
-replaces pending success or expected failure with `FileError.Close`, retaining
-the displaced outcome as structured suppressed context. Defect or cancellation
-remains primary and retains the close failure as suppressed runtime context.
+replaces pending success or expected failure with `FileError.Close`. A
+displaced expected failure is retained as a `Displaced` suppressed cause; a
+displaced success has no cause to keep, so only the trace shows it ([failure
+context](time-and-outcomes.md#failure-context)). Defect or cancellation
+remains primary and retains the close failure as a `Cleanup` suppressed
+cause. `Resource.scoped` follows the same rule; the file-close path does not
+record its suppressed causes yet.
 
 The native provider interprets `IO.path("-")` as standard input. Line buffering
 must remain bounded by runner configuration, and invalid text must not be

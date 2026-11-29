@@ -825,11 +825,13 @@ enum Suppression {
 }
 ```
 
-`Cleanup` is a failure during unwinding or resource cleanup. `Sibling` is a
-concurrent child's failure that lost to the primary. `Displaced` is an outcome
-that a later failure replaced, as when a file close failure replaces a
-pending success. That existing host rule now records its displaced outcome
-this way.
+`Cleanup` is a failure, cancellation or defect during unwinding or resource
+cleanup that lost to the outcome being unwound, as when a `Resource.scoped`
+release fails after its use defected. `Sibling` is a concurrent child's failure
+that lost to the primary. `Displaced` is a failure, cancellation or defect that
+a later outcome which did not succeed replaced, as when a release failure
+replaces the failure its use ended with. A success that is replaced leaves no
+suppressed cause, since a cause describes an outcome that did not succeed.
 
 A cause is not part of any failure value. Matching, equality, hashing,
 ordering, failure rows, and selective recovery MUST ignore it. Code can read
@@ -1258,9 +1260,10 @@ program.
   links and the oldest stay, and `to_text` writes `(N causes dropped)` where
   they were. The limits are fixed for now; runner configuration comes when a
   program needs it.
-- **Not yet.** `Task.all` (CHI-205) produces `Sibling` causes; `Displaced`
-  and `Cleanup` wait for the file-close rule.
-  Terminal trace events do not yet carry a cause identity. A defect cause
+- **Producers.** `Task.all` (CHI-205) produces `Sibling` causes and
+  `Resource.scoped` (CHI-236) produces `Cleanup` and `Displaced` ones.
+- **Not yet.** The host file-close rule does not record its suppressed
+  causes. Terminal trace events do not yet carry a cause identity. A defect cause
   does not hold the parked-stack snapshot. A cancellation cause's summary is
   the fixed text `requested before the next semantic operation`, not its
   specific reason. A child task that ends cancelled hands its parent a fresh
@@ -1585,7 +1588,7 @@ These follow from this contract and are left to the owners of those files:
 
 - [Host capabilities](host-capabilities-and-execution-properties.md): describe
   the close-failure rule through the `Displaced` and `Cleanup` suppression
-  reasons.
+  reasons. Done in CHI-236.
 - [Executable kernel](executable-kernel.md): record the value projection into
   type arguments. Done in CHI-200.
 

@@ -179,6 +179,11 @@ with that call's span.
 | Value, use failure, release failure replacing value and failure, failed acquire | `std-tests/resource/outcomes.chimi` (both backends) |
 | A defect in `use` stays the outcome when `release` fails | `std-tests/resource/use_defect_stays_primary.chimi` |
 | A defect in `release` replaces a use failure | `std-tests/resource/release_defect_replaces_failure.chimi` |
+| A replaced use failure is a `Displaced` suppressed cause; a replaced success leaves none | `std-tests/resource/losing_outcome_is_suppressed.chimi` (both backends) |
+| A release failure that loses to a use defect is a `Cleanup` suppressed cause in the root report | `std-tests/resource/use_defect_keeps_release_failure.chimi` (both backends) |
+| A release defect displaces a use failure, which keeps its location as a `Displaced` suppressed cause | `std-tests/resource/release_defect_displaces_use_failure.chimi` (both backends) |
+| A failure raised inside std code and displaced by a release failure is located at the `Resource.scoped` call | `std-tests/resource/release_failure_displaces_std_failure.chimi` (both backends) |
+| A use cancelled by `Task.timeout` outranks its failing release, and the timeout's outcome is what the caller sees | `tests/resources.rs` `a_timed_out_use_outranks_a_failing_release` (native) |
 | Release runs masked after a timeout fires in use | `tests/resources.rs` `release_runs_masked_after_a_timeout_fires_in_use` |
 | `Task.cancel` runs the release of a parked task | `task_cancel_runs_the_release_of_a_task_parked_in_use` |
 | Cancel during a release waits for it | `cancel_while_masked_waits_for_the_release` |
@@ -256,10 +261,17 @@ with that call's span.
   instead; and a process's shutdown deadline and its supervisors' added up
   instead of overlapping. A scope differs because its supervisors were
   never stopped before CHI-237, so none of these could get worse there.
-- **Causes.** The outcome that loses under the order above is not yet
-  attached to the winner's cause as a `Displaced` or `Cleanup` suppressed
-  cause ([failure context](time-and-outcomes.md#failure-context));
-  CHI-236 adds it on both backends.
+- **Causes.** The outcome that loses under the order above, unless it is a
+  success, is attached to the winner's cause as a suppressed cause
+  ([failure context](time-and-outcomes.md#failure-context)), on both
+  backends (CHI-236): a release that loses to its use's defect or
+  cancellation as `Cleanup`, and a use that its release's defect, failure or
+  cancellation replaces as `Displaced`. A cancellation that the release held off
+  and the scope's exit delivers is a fresh cancellation and keeps neither.
+  Nor does a use cancelled by `Task.timeout`: the timeout replaces the
+  cancellation with a fresh `TimedOut` failure, so a release failure under
+  it is not kept (a child task that ends cancelled likewise hands its parent
+  a fresh cancellation; see time-and-outcomes.md, "Not yet").
 - **Process messages.** A receiver or completion carried by a `Process.send`
   message (G28, CHI-213) is stamped when it lands, like a channel message's,
   so the rule covers it too.

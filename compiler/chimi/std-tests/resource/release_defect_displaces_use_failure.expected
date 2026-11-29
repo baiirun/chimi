@@ -1,0 +1,1 @@
+{"schema":"chimi.runtime.v2","outcome":"defect","message":"integer division by zero in `/`: 2 / 0","cause":"defect integer division by zero in `/`: 2 / 0 (main.chimi:10)\n  suppressed (displaced): expected failure UseError.Broken (main.chimi:20)"}

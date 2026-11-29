@@ -10,7 +10,7 @@ use core::ffi::c_void;
 use core::ptr;
 
 use super::capabilities::{self, chimi_runtime_transfer_to_child_v1};
-use super::causes::{cause_with_sibling, control_cause, control_with_cause, with_stored_cause};
+use super::causes::{REASON_SIBLING, cause_with_suppressed, control_cause, control_with_cause, with_stored_cause};
 use super::standard::{defect, shape_defect, standard_value, success};
 use super::task_entry::{chimi_runtime_task_entry_v1, task_reply};
 use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled};
@@ -361,7 +361,7 @@ unsafe fn combine(call: TaskCall, intrinsic: u32, operations: *mut Value) -> *mu
                     Next::Cancelled => {}
                     Next::Outcome(outcome, _) => {
                         if collect_siblings && (*outcome).kind == ControlKind::FAILURE {
-                            cause = cause_with_sibling(cause, control_cause(outcome));
+                            cause = cause_with_suppressed(cause, control_cause(outcome), REASON_SIBLING);
                             suppressed = true;
                         }
                     }
