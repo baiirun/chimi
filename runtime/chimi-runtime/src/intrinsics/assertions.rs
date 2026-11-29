@@ -25,17 +25,16 @@ unsafe fn bytes_of<'a>(value: *const Value) -> &'a [u8] {
     }
 }
 
-/// A defect whose message is `text` up to its first U+0000, copied onto the
-/// heap, as `runtime.c`'s `copy_text` copied it.
+/// A defect whose message is `text` in its stored form (`defect_message`),
+/// copied onto the heap, as `runtime.c`'s `copy_text` copied it.
 ///
 /// # Safety
 /// Runs on a fiber that may allocate; `text` is a live Text.
 unsafe fn message_defect(text: *const Value, node: i64) -> *mut Control {
     // SAFETY: the caller's contract.
     unsafe {
-        let bytes = bytes_of(text);
-        let length = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
-        defect_with(copy_bytes(bytes.as_ptr().cast(), length), node)
+        let stored = crate::defect_message::stored_form(bytes_of(text));
+        defect_with(copy_bytes(stored.as_ptr().cast(), stored.len()), node)
     }
 }
 
