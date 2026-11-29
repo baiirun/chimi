@@ -419,6 +419,8 @@ pub enum Style { Bold, Dim, Italic, Underline, Inverse, Strikethrough, Foregroun
 pub fn is_terminal(stream: Standard) -> Bool needs { terminal: Terminal }
 pub fn size(stream: Standard) -> Option<{ columns: Int, rows: Int }> needs { terminal: Terminal }
 pub fn uses_color(stream: Standard) -> Bool needs { terminal: Terminal, environment: Environment }
+pub enum ColorChoice { Auto, Always, Never }
+pub fn uses_color_when(stream: Standard, choice: ColorChoice) -> Bool needs { terminal: Terminal, environment: Environment }
 pub fn style(text: Text, styles: List<Style>) -> Text
 pub fn strip(text: Text) -> Text
 ```
@@ -466,8 +468,10 @@ pub enum CliError {
   UnexpectedValue(option: Text, value: Text),
   InvalidValue(name: Text, value: Text, expected: Text),
   MissingArgument(name: Text), UnexpectedArgument(value: Text),
-  MissingCommand, UnknownCommand(name: Text)
+  MissingCommand, UnknownCommand(name: Text),
+  InvalidEnvironment(variable: Text, value: Text, expected: Text)
 }
+pub enum Shell { Bash, Zsh, Fish }
 
 pub const text   // { name: "text", read: fn(Text) -> Option<Text> }
 pub const int    // { name: "int", read: fn(Text) -> Option<Int> }
@@ -480,12 +484,16 @@ pub fn repeated<T>(long: Text, short: Text, help: Text, parser: …) -> Handle<L
 pub fn argument<T>(name: Text, help: Text, parser: …) -> Handle<T>
 pub fn rest<T>(name: Text, help: Text, parser: …) -> Handle<List<T>>
 pub fn subcommand(command: Command) -> Handle<Option<Parsed>>
+pub fn env<T>(handle: Handle<T>, variable: Text) -> Handle<T>
+pub fn color() -> Handle<ColorChoice>   // std/terminal.ColorChoice
 pub fn arg<T>(handle: Handle<T>) -> Arg
 pub fn command(name: Text, summary: Text, args: List<Arg>) -> Command
 pub fn version(command: Command, version: Text) -> Command
 pub fn parse(command: Command, arguments: List<Text>) -> Parsed  // fails with Exit
+pub fn parse_with_environment(command: Command, arguments: List<Text>, environment: Map<Text, Text>) -> Parsed
 pub fn get<T>(parsed: Parsed, handle: Handle<T>) -> T
 pub fn usage(command: Command) -> Text
+pub fn completion(command: Command, shell: Shell) -> Text
 ```
 
 A program declares each flag, option and positional argument as a typed
@@ -577,13 +585,44 @@ Parsing follows getopt and the GNU long-option conventions:
   defect when the command declares `--version`. `flag` and `option` MUST
   defect on a long name that is empty, starts with `-` or holds `=`, or a
   short name that is not empty or one ASCII letter. `get` MUST defect on a
-  handle whose name the parsed command does not declare; handles are told
-  apart by name and kind, so an option and a positional may share a name.
+  handle whose name the parsed command does not declare, and on a handle
+  that is not the one the command declares by that name (another command's
+  `--verbose`); handles are told apart by name and kind, so an option and a
+  positional may share a name.
 - `usage` lists the summary, the synopsis, the positionals or the
   subcommands with their summaries, and the options with `--help` and
   `--version` last, in two aligned columns. A switch shows as
   `--[no-]long` and a repeated option's value as `<value>...`. A command with
   subcommands has the synopsis `name [options] <command> [<args>...]`.
+  An option declared with `env` shows `[env: NAME]` after its help.
+
+### Environment defaults, color and completion
+
+- `env(handle, variable)` MUST return `handle` reading `variable` when the
+  command line does not give it, and MUST defect on a positional or a
+  subcommand, or a variable name that is empty or holds `=`. The command
+  line MUST win. An empty variable MUST count as unset. A flag or switch
+  MUST read `1`, `true`, `yes` and `on` as given and `0`, `false`, `no` and
+  `off` as not; an option MUST read the value with its parser, and a
+  repeated option MUST take it as its one value. A value either refuses
+  MUST be `InvalidEnvironment` naming the variable. A subcommand's options
+  read the same environment.
+- The environment comes only from `parse_with_environment`, which `main`
+  calls with `Env.all()`; `parse` passes an empty map, so parsing has no
+  needs and a test passes a literal map.
+- `color()` is `--color <when>`: `auto`, `always` or `never`, `Auto` when
+  not given, the last one winning, anything else an `InvalidValue` expecting
+  `auto, always or never`. `std/terminal.uses_color_when(stream, choice)`
+  MUST be true for `Always`, false for `Never`, and `uses_color(stream)` for
+  `Auto`.
+- `completion(command, shell)` MUST return a script that completes the
+  command's subcommands, at any depth, and each one's options, including
+  `--help`, `-h`, `--version` and a switch's `--no-` form. Bash's defines
+  `_name_complete` and registers it with `complete -o default`, so option
+  values and positionals complete as file names; Zsh's is `#compdef name`
+  and Bash's script through `bashcompinit`; Fish's is `complete` lines with
+  each option's help. Every name and help text MUST be single-quoted. A
+  program prints it, usually from a `completion` subcommand.
 
 ### Ending a program with Exit
 

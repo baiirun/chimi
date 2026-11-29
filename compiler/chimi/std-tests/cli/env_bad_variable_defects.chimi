@@ -1,0 +1,9 @@
+import std/cli as Cli
+import std/test as Test
+
+test "a variable name is not empty and holds no =" {
+  let message = Test.capture_defect(fn() {
+    Cli.env(Cli.flag("loud", "l", "Shout"), "A=B")
+  })
+  Test.assert_equal(message, "Cli.env: `A=B` is not an environment variable name")
+}

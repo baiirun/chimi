@@ -116,6 +116,29 @@ pub fn uses_color(stream: Standard) -> Bool needs {
   Text.is_empty(no_color) and Env.get("TERM") != Some("dumb") and terminal.is_terminal(stream)
 }
 
+/// When to style output, as a `--color` option chooses it (`Cli.color`).
+pub enum ColorChoice {
+  /// As `uses_color` decides from the stream and the environment.
+  Auto
+  Always
+  Never
+}
+
+/// Whether text written to `stream` should be styled under `choice`: always
+/// for `Always`, never for `Never`, and as `uses_color` decides for `Auto`.
+///
+/// Cost: for `Auto`, one system call and a read of the environment.
+pub fn uses_color_when(stream: Standard, choice: ColorChoice) -> Bool needs {
+  terminal: Terminal,
+  environment: Environment
+} {
+  case choice {
+    ColorChoice.Auto -> uses_color(stream)
+    ColorChoice.Always -> True
+    ColorChoice.Never -> False
+  }
+}
+
 // 6. Styling.
 
 /// `text` wrapped in the escape codes for `styles`: one sequence that turns

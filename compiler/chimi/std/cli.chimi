@@ -38,8 +38,12 @@
 /// }
 /// ```
 ///
-/// Environment-variable defaults and shell completion are not part of this
-/// module.
+/// An option can fall back to an environment variable: `Cli.env(count,
+/// "GREET_COUNT")` reads `GREET_COUNT` when the command line does not give
+/// `--count`. The variables come from `Cli.parse_with_environment`, which
+/// `main` calls with `Env.all()`, so a test passes a literal map instead.
+/// `Cli.color()` is the usual `--color=auto|always|never` option, and
+/// `Cli.completion` writes a shell completion script for a command.
 
 import std/bytes as Bytes
 import std/debug as Debug
@@ -49,6 +53,7 @@ import std/map as Map.{Map}
 import std/option as Option.{None, Option, Some}
 import std/path as Path
 import std/result as Result.{Err, Ok}
+import std/terminal.{ColorChoice}
 import std/text as Text
 
 // 1. Public types.
@@ -56,13 +61,15 @@ import std/text as Text
 /// A declared flag, option or argument whose parsed value is a `T`.
 pub struct Handle<T> {
   spec: Spec,
-  read: fn(List<Text>) -> T errors CliError,
+  // The values the command line (or the environment) gave, and the
+  // environment the parse saw, which a subcommand parses with again.
+  read: fn(List<Text>, Map<Text, Text>) -> T errors CliError,
 }
 
 /// A handle with its type erased, so handles of different types fit one list.
 pub struct Arg {
   spec: Spec,
-  check: fn(List<Text>) -> Void errors CliError,
+  check: fn(List<Text>, Map<Text, Text>) -> Void errors CliError,
 }
 
 /// A program's command line: its name, summary and arguments.
@@ -76,6 +83,8 @@ pub struct Command {
 /// The arguments of one run, read with `Cli.get`.
 pub struct Parsed {
   values: Map<Text, List<Text>>,
+  specs: List<Spec>,
+  environment: Map<Text, Text>,
 }
 
 /// How a program ends. The runner writes the text and exits with the code.
@@ -108,6 +117,16 @@ pub enum CliError {
   MissingCommand
   /// A word where a subcommand belongs that names none of them.
   UnknownCommand(name: Text)
+  /// An environment variable an option falls back to holds a value its
+  /// parser did not accept.
+  InvalidEnvironment(variable: Text, value: Text, expected: Text)
+}
+
+/// A shell `Cli.completion` writes a script for.
+pub enum Shell {
+  Bash
+  Zsh
+  Fish
 }
 
 enum Kind {
@@ -126,6 +145,8 @@ struct Spec {
   short: Text,
   help: Text,
   value: Text,
+  // The environment variable the option falls back to, or "".
+  env: Text,
 }
 
 struct Scan {
@@ -163,7 +184,7 @@ fn read_int(value: Text) -> Option<Int> {
 pub fn flag(long: Text, short: Text, help: Text) -> Handle<Bool> {
   Handle {
     spec: named(Kind.Flag, long, short, help, ""),
-    read: fn(values) { not List.is_empty(values) },
+    read: fn(values, _) { not List.is_empty(values) },
   }
 }
 
@@ -173,7 +194,7 @@ pub fn option<T>(long: Text, short: Text, help: Text, parser: { name: Text, read
   let spec = named(Kind.Named, long, short, help, parser.name)
   Handle {
     spec: spec,
-    read: fn(values) {
+    read: fn(values, _) {
       case List.last(values) {
         Some(value) -> Some(convert(spec, parser, value))
         None -> None
@@ -188,7 +209,7 @@ pub fn option<T>(long: Text, short: Text, help: Text, parser: { name: Text, read
 pub fn switch(long: Text, short: Text, help: Text, default: Bool) -> Handle<Bool> {
   Handle {
     spec: named(Kind.Switch, long, short, help, ""),
-    read: fn(values) {
+    read: fn(values, _) {
       case List.last(values) {
         Some(value) -> value == "true"
         None -> default
@@ -203,9 +224,61 @@ pub fn repeated<T>(long: Text, short: Text, help: Text, parser: { name: Text, re
   let spec = named(Kind.Repeated, long, short, help, parser.name)
   Handle {
     spec: spec,
-    read: fn(values) {
+    read: fn(values, _) {
       List.map(values, fn(value) { convert(spec, parser, value) })
     },
+  }
+}
+
+/// `handle`, an option, flag, switch or repeated option, falling back to the
+/// environment variable `variable` when the command line does not give it.
+/// An empty variable counts as unset. A flag or switch reads `1`, `true`,
+/// `yes` or `on` as given and `0`, `false`, `no` or `off` as not; an option
+/// reads the value with its parser. The command line always wins, and usage
+/// shows the variable after the help text.
+///
+/// Defects when: `handle` is a positional argument or a subcommand, or
+/// `variable` is empty or holds `=`.
+pub fn env<T>(handle: Handle<T>, variable: Text) -> Handle<T> {
+  case (is_option(handle.spec), Text.is_empty(variable) or Text.contains(variable, "=")) {
+    (False, _) -> Debug.crash("Cli.env: ${display(handle.spec)} is not an option")
+    (True, True) -> Debug.crash("Cli.env: `${variable}` is not an environment variable name")
+    (True, False) -> Handle {
+      spec: Spec {
+        kind: handle.spec.kind,
+        name: handle.spec.name,
+        short: handle.spec.short,
+        help: handle.spec.help,
+        value: handle.spec.value,
+        env: variable,
+      },
+      read: handle.read,
+    }
+  }
+}
+
+/// The usual `--color <when>` option: `auto`, `always` or `never`, `Auto`
+/// when not given, the last one winning. Pass the choice to
+/// `Terminal.uses_color_when`, which decides `Auto` from the stream.
+pub fn color() -> Handle<ColorChoice> {
+  let spec = named(Kind.Named, "color", "", "When to use color: auto, always or never", "when")
+  Handle {
+    spec: spec,
+    read: fn(values, _) {
+      case List.last(values) {
+        Some(value) -> convert(spec, { name: "auto, always or never", read: read_color }, value)
+        None -> ColorChoice.Auto
+      }
+    },
+  }
+}
+
+fn read_color(value: Text) -> Option<ColorChoice> {
+  case value {
+    "auto" -> Some(ColorChoice.Auto)
+    "always" -> Some(ColorChoice.Always)
+    "never" -> Some(ColorChoice.Never)
+    _ -> None
   }
 }
 
@@ -217,10 +290,11 @@ pub fn argument<T>(name: Text, help: Text, parser: { name: Text, read: fn(Text) 
     short: "",
     help: help,
     value: parser.name,
+    env: "",
   }
   Handle {
     spec: spec,
-    read: fn(values) {
+    read: fn(values, _) {
       case values {
         [value, .._] -> convert(spec, parser, value)
         [] -> Failure(CliError.MissingArgument(name))
@@ -237,10 +311,11 @@ pub fn rest<T>(name: Text, help: Text, parser: { name: Text, read: fn(Text) -> O
     short: "",
     help: help,
     value: parser.name,
+    env: "",
   }
   Handle {
     spec: spec,
-    read: fn(values) {
+    read: fn(values, _) {
       List.map(values, fn(value) { convert(spec, parser, value) })
     },
   }
@@ -258,11 +333,12 @@ pub fn subcommand(command: Command) -> Handle<Option<Parsed>> {
       short: "",
       help: command.summary,
       value: "",
+      env: "",
     },
-    read: fn(values) {
+    read: fn(values, environment) {
       case values {
         [] -> None
-        [_, ..words] -> Some(reparse(command, words))
+        [_, ..words] -> Some(reparse(command, words, environment))
       }
     },
   }
@@ -272,8 +348,8 @@ pub fn subcommand(command: Command) -> Handle<Option<Parsed>> {
 pub fn arg<T>(handle: Handle<T>) -> Arg {
   Arg {
     spec: handle.spec,
-    check: fn(values) {
-      handle.read(values)
+    check: fn(values, environment) {
+      handle.read(values, environment)
       Void
     },
   }
@@ -318,13 +394,23 @@ pub fn version(command: Command, version: Text) -> Command {
 
 // 5. Parsing.
 
-/// Reads `arguments` against `command`.
+/// Reads `arguments` against `command`, with no environment: an option
+/// declared with `Cli.env` falls back to nothing.
 ///
 /// Fails with: `Exit.Help` for `--help`, `-h` and `--version`, and
 /// `Exit.Usage` when the arguments are wrong. A subcommand's words are
 /// parsed by the subcommand, so `tool add --help` shows `add`'s help.
 pub fn parse(command: Command, arguments: List<Text>) -> Parsed {
-  case Result.capture(fn() { scan(command, arguments) }) {
+  parse_with_environment(command, arguments, Map.empty())
+}
+
+/// `parse`, with `environment` (variable names to values, as `Env.all()`
+/// returns them) for the options declared with `Cli.env`.
+///
+/// Fails with: as `parse`; a variable whose value an option does not accept
+/// is `CliError.InvalidEnvironment`.
+pub fn parse_with_environment(command: Command, arguments: List<Text>, environment: Map<Text, Text>) -> Parsed {
+  case Result.capture(fn() { scan(command, arguments, environment) }) {
     Ok(parsed) -> parsed
     Err(Stop.Shown(shown)) -> Failure(Exit.Help(shown))
     Err(Stop.Ended(exit)) -> Failure(exit)
@@ -337,13 +423,19 @@ pub fn parse(command: Command, arguments: List<Text>) -> Parsed {
 
 /// The value of `handle` in `parsed`.
 ///
-/// Defects when: the parsed command declares no argument by `handle`'s name.
+/// Defects when: the parsed command declares no argument by `handle`'s name,
+/// or declares one that is not `handle` (a subcommand's `--verbose` read
+/// from its parent's result).
 pub fn get<T>(parsed: Parsed, handle: Handle<T>) -> T {
   let values = case Map.get(parsed.values, display(handle.spec)) {
     Some(values) -> values
     None -> Debug.crash("Cli.get: ${display(handle.spec)} is not part of the parsed command")
   }
-  case Result.capture(fn() { handle.read(values) }) {
+  case List.any(parsed.specs, fn(spec) { same(spec, handle.spec) }) {
+    True -> Void
+    False -> Debug.crash("Cli.get: ${display(handle.spec)} is not the handle the command was parsed with")
+  }
+  case Result.capture(fn() { handle.read(values, parsed.environment) }) {
     Ok(value) -> value
     Err(_) -> Debug.crash("Cli.get: ${display(handle.spec)} is not the handle the command was parsed with")
   }
@@ -359,7 +451,11 @@ pub fn usage(command: Command) -> Text {
     None -> []
   })
   let option_rows = List.append(List.map(options, fn(each) {
-    (option_label(each.spec), each.spec.help)
+    let help = case Text.is_empty(each.spec.env) {
+      True -> each.spec.help
+      False -> "${each.spec.help} [env: ${each.spec.env}]"
+    }
+    (option_label(each.spec), help)
   }), builtin)
   let argument_rows = List.map(positionals, fn(each) {
     (positional_label(each.spec), each.spec.help)
@@ -370,6 +466,139 @@ pub fn usage(command: Command) -> Text {
     section("Options", option_rows),
   )
   Text.join(List.append([command.summary, synopsis(command)], sections), "\n\n")
+}
+
+/// A script for `shell` that completes `command`'s subcommands and options,
+/// at any depth of subcommands. Option values and positional arguments are
+/// completed as file names. A program prints it, from a `completion`
+/// subcommand for example, and the user loads it: `source <(tool completion
+/// bash)` in Bash, the same in Zsh, and `tool completion fish | source` in
+/// Fish.
+pub fn completion(command: Command, shell: Shell) -> Text {
+  case shell {
+    Shell.Bash -> bash_completion(command)
+    Shell.Zsh -> "#compdef ${command.name}\nautoload -U +X bashcompinit && bashcompinit\n${bash_completion(command)}"
+    Shell.Fish -> fish_completion(command)
+  }
+}
+
+// Every command reachable from `command`, with the words that name it.
+fn command_paths(command: Command, path: List<Text>) -> List<(List<Text>, Command)> {
+  let here = List.push(path, command.name)
+  let subs = List.filter_map(command.args, fn(each) {
+    case each.spec.kind {
+      Kind.Subcommand(sub) -> Some(sub)
+      _ -> None
+    }
+  })
+  List.append([(here, command)], List.flat_map(subs, fn(sub) { command_paths(sub, here) }))
+}
+
+// The words a command takes after its name: subcommands, then options.
+fn completion_words(command: Command) -> List<Text> {
+  let subs = List.filter_map(command.args, fn(each) {
+    case is_subcommand(each.spec) {
+      True -> Some(each.spec.name)
+      False -> None
+    }
+  })
+  let options = List.flat_map(List.filter(command.args, fn(each) { is_option(each.spec) }), fn(each) { option_names(each.spec) })
+  let builtin = case command.version {
+    Some(_) -> ["--help", "-h", "--version"]
+    None -> ["--help", "-h"]
+  }
+  List.append(List.append(subs, options), builtin)
+}
+
+// `text` in single quotes, for a shell.
+fn quoted(text: Text) -> Text {
+  "'${Text.replace(text, "'", "'\\''")}'"
+}
+
+// The command's name as part of a shell function name.
+fn identifier(name: Text) -> Text {
+  Text.concat(List.map(Text.graphemes(name), fn(letter) {
+    case is_letter(letter) or List.contains(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], letter) {
+      True -> letter
+      False -> "_"
+    }
+  }))
+}
+
+fn bash_completion(command: Command) -> Text {
+  let function = "_${identifier(command.name)}_complete"
+  let paths = command_paths(command, [])
+  let nested = List.filter_map(paths, fn(entry) {
+    let (words, _) = entry
+    case List.length(words) > 1 {
+      True -> Some(quoted(Text.join(words, " ")))
+      False -> None
+    }
+  })
+  let walk = case List.is_empty(nested) {
+    True -> []
+    False -> [
+      "  for ((i = 1; i < COMP_CWORD; i++)); do",
+      "    case \"$path \${COMP_WORDS[i]}\" in",
+      "      ${Text.join(nested, "|")}) path=\"$path \${COMP_WORDS[i]}\" ;;",
+      "    esac",
+      "  done",
+    ]
+  }
+  let cases = List.map(paths, fn(entry) {
+    let (words, each) = entry
+    "    ${quoted(Text.join(words, " "))}) COMPREPLY=($(compgen -W ${quoted(Text.join(completion_words(each), " "))} -- \"$cur\")) ;;"
+  })
+  let lines = List.append(List.append(List.append([
+    "${function}() {",
+    "  local cur=\"\${COMP_WORDS[COMP_CWORD]}\" path=${quoted(command.name)} i",
+  ], walk), List.append(["  case \"$path\" in"], cases)), [
+    "  esac",
+    "}",
+    "complete -o default -F ${function} ${quoted(command.name)}",
+  ])
+  "${Text.join(lines, "\n")}\n"
+}
+
+fn fish_completion(command: Command) -> Text {
+  let program = quoted(command.name)
+  let lines = List.flat_map(command_paths(command, []), fn(entry) {
+    let (words, each) = entry
+    let condition = case words {
+      [_] -> case List.any(each.args, fn(arg) { is_subcommand(arg.spec) }) {
+        True -> " -n __fish_use_subcommand"
+        False -> ""
+      }
+      _ -> " -n ${quoted("__fish_seen_subcommand_from ${Option.unwrap_or(List.last(words), "")}")}"
+    }
+    let subs = List.filter_map(each.args, fn(arg) {
+      case is_subcommand(arg.spec) {
+        True -> Some("complete -c ${program}${condition} -f -a ${quoted(arg.spec.name)} -d ${quoted(arg.spec.help)}")
+        False -> None
+      }
+    })
+    let options = List.flat_map(List.filter(each.args, fn(arg) { is_option(arg.spec) }), fn(arg) {
+      let short = case Text.is_empty(arg.spec.short) {
+        True -> ""
+        False -> " -s ${arg.spec.short}"
+      }
+      let takes = case is_flag(arg.spec) {
+        True -> ""
+        False -> " -r"
+      }
+      let main = "complete -c ${program}${condition} -l ${arg.spec.name}${short}${takes} -d ${quoted(arg.spec.help)}"
+      case arg.spec.kind {
+        Kind.Switch -> [main, "complete -c ${program}${condition} -l no-${arg.spec.name} -d ${quoted(arg.spec.help)}"]
+        _ -> [main]
+      }
+    })
+    let builtin = case each.version {
+      Some(_) -> ["complete -c ${program}${condition} -l help -s h -d 'Print this help'", "complete -c ${program}${condition} -l version -d 'Print the version'"]
+      None -> ["complete -c ${program}${condition} -l help -s h -d 'Print this help'"]
+    }
+    List.append(List.append(subs, options), builtin)
+  })
+  "${Text.join(lines, "\n")}\n"
 }
 
 enum Stop {
@@ -446,7 +675,7 @@ fn cluster_asks_help(command: Command, letters: List<Text>) -> Bool {
   }
 }
 
-fn scan(command: Command, arguments: List<Text>) -> Parsed {
+fn scan(command: Command, arguments: List<Text>, environment: Map<Text, Text>) -> Parsed {
   let empty = List.reduce(command.args, Map.empty(), fn(values, each) {
     Map.put(values, display(each.spec), [])
   })
@@ -455,7 +684,7 @@ fn scan(command: Command, arguments: List<Text>) -> Parsed {
     case (state.rest, branches) {
       ([], _) -> break state
       (["--"], True) -> break state
-      (["--", word, ..rest], True) -> break enter(command, state, word, rest)
+      (["--", word, ..rest], True) -> break enter(command, state, word, rest, environment)
       (["--", ..rest], False) -> break Scan {
         rest: [],
         values: state.values,
@@ -465,7 +694,7 @@ fn scan(command: Command, arguments: List<Text>) -> Parsed {
         Some(long) -> scan_long(command, state, long, rest)
         None -> case (is_cluster(word), branches) {
           (True, _) -> scan_cluster(command, state, Text.graphemes(Text.byte_slice(word, 1..Text.byte_length(word))), rest)
-          (False, True) -> break enter(command, state, word, rest)
+          (False, True) -> break enter(command, state, word, rest, environment)
           (False, False) -> Scan {
             rest: rest,
             values: state.values,
@@ -475,25 +704,88 @@ fn scan(command: Command, arguments: List<Text>) -> Parsed {
       }
     }
   }
-  let values = place(command, done.values, done.positionals)
-  check(command, values)
+  let placed = place(command, done.values, done.positionals)
+  let (values, from_environment) = fall_back(command, placed, environment)
+  check(command, values, environment, from_environment)
   case branches and not List.any(command.args, fn(each) {
     is_subcommand(each.spec) and not List.is_empty(Option.unwrap_or(Map.get(values, display(each.spec)), []))
   }) {
     True -> Failure(Stop.Wrong(CliError.MissingCommand))
-    False -> Parsed { values: values }
+    False -> Parsed {
+      values: values,
+      specs: List.map(command.args, fn(each) { each.spec }),
+      environment: environment,
+    }
+  }
+}
+
+// Gives each option declared with `Cli.env` that the command line left out
+// its variable's value, when that is set and not empty, and names the
+// options that took one.
+fn fall_back(command: Command, values: Map<Text, List<Text>>, environment: Map<Text, Text>) -> (Map<Text, List<Text>>, List<Text>) {
+  List.reduce(command.args, (values, []), fn(state, each) {
+    let (values, taken) = state
+    let key = display(each.spec)
+    let given = not List.is_empty(Option.unwrap_or(Map.get(values, key), []))
+    let found = case Text.is_empty(each.spec.env) or given {
+      True -> None
+      False -> Map.get(environment, each.spec.env)
+    }
+    case found {
+      Some(value) -> case Text.is_empty(value) {
+        True -> state
+        False -> (Map.put(values, key, environment_values(each.spec, value)), List.push(taken, key))
+      }
+      None -> state
+    }
+  })
+}
+
+// The values an option takes from its variable's `value`, as the command
+// line would have given them.
+fn environment_values(spec: Spec, value: Text) -> List<Text> {
+  case (is_flag(spec), spec.kind) {
+    (False, _) -> [value]
+    (True, Kind.Switch) -> [boolean(spec, value)]
+    (True, _) -> {
+      let given = boolean(spec, value)
+      case given {
+        "true" -> ["true"]
+        _ -> []
+      }
+    }
+  }
+}
+
+// "true" or "false" for a flag's variable.
+fn boolean(spec: Spec, value: Text) -> Text {
+  case value {
+    "1" -> "true"
+    "true" -> "true"
+    "yes" -> "true"
+    "on" -> "true"
+    "0" -> "false"
+    "false" -> "false"
+    "no" -> "false"
+    "off" -> "false"
+    _ -> Failure(Stop.Wrong(CliError.InvalidEnvironment(spec.env, value, "1, true, yes, on, 0, false, no or off")))
   }
 }
 
 // Reads every arg's values, so a value its parser refuses or a missing
-// argument fails here.
-fn check(command: Command, values: Map<Text, List<Text>>) -> Void {
+// argument fails here. A refused value an option took from its variable
+// (one of `from_environment`) names the variable.
+fn check(command: Command, values: Map<Text, List<Text>>, environment: Map<Text, Text>, from_environment: List<Text>) -> Void {
   List.each(command.args, fn(each) {
+    let key = display(each.spec)
     case Result.capture(fn() {
-      each.check(Option.unwrap_or(Map.get(values, display(each.spec)), []))
+      each.check(Option.unwrap_or(Map.get(values, key), []), environment)
     }) {
       Ok(_) -> Void
-      Err(error) -> Failure(Stop.Wrong(error))
+      Err(error) -> case (error, List.contains(from_environment, key)) {
+        (CliError.InvalidValue(_, value, expected), True) -> Failure(Stop.Wrong(CliError.InvalidEnvironment(each.spec.env, value, expected)))
+        _ -> Failure(Stop.Wrong(error))
+      }
     }
   })
 }
@@ -502,18 +794,18 @@ fn check(command: Command, values: Map<Text, List<Text>>) -> Void {
 // command line, named after `command`. The parent's own values are checked
 // first, since its words come first. The values keep `word` first, so a
 // chosen subcommand given no words still differs from one not chosen.
-fn enter(command: Command, state: Scan, word: Text, rest: List<Text>) -> Scan {
+fn enter(command: Command, state: Scan, word: Text, rest: List<Text>, environment: Map<Text, Text>) -> Scan {
   case chosen(command, word) {
     None -> Failure(Stop.Wrong(CliError.UnknownCommand(word)))
     Some(sub) -> {
-      check(command, state.values)
+      check(command, state.values, environment, [])
       let named = Command {
         name: "${command.name} ${sub.name}",
         summary: sub.summary,
         args: sub.args,
         version: sub.version,
       }
-      case Result.capture(fn() { parse(named, rest) }) {
+      case Result.capture(fn() { parse_with_environment(named, rest, environment) }) {
         Ok(_) -> Scan {
           rest: [],
           values: Map.put(state.values, word, List.append([word], rest)),
@@ -539,8 +831,8 @@ fn chosen(command: Command, word: Text) -> Option<Command> {
 }
 
 // The subcommand's values again from the words `parse` already accepted.
-fn reparse(command: Command, words: List<Text>) -> Parsed {
-  case Result.capture(fn() { scan(command, words) }) {
+fn reparse(command: Command, words: List<Text>, environment: Map<Text, Text>) -> Parsed {
+  case Result.capture(fn() { scan(command, words, environment) }) {
     Ok(parsed) -> parsed
     Err(_) -> Debug.crash("Cli.get: ${command.name} is not the handle the command was parsed with")
   }
@@ -681,6 +973,7 @@ fn named(kind: Kind, long: Text, short: Text, help: Text, value: Text) -> Spec {
       short: short,
       help: help,
       value: value,
+      env: "",
     }
   }
 }
@@ -746,6 +1039,25 @@ fn option_names(spec: Spec) -> List<Text> {
     (False, _) -> [spec.name]
     (True, True) -> long
     (True, False) -> List.push(long, "-${spec.short}")
+  }
+}
+
+// Whether two specs declare the same argument. A subcommand's command
+// holds functions, which do not compare, so a kind is compared by its tag.
+fn same(left: Spec, right: Spec) -> Bool {
+  kind_tag(left.kind) == kind_tag(right.kind)
+    and (left.name, left.short, left.help, left.value, left.env) == (right.name, right.short, right.help, right.value, right.env)
+}
+
+fn kind_tag(kind: Kind) -> Int {
+  case kind {
+    Kind.Flag -> 0
+    Kind.Switch -> 1
+    Kind.Named -> 2
+    Kind.Repeated -> 3
+    Kind.Positional -> 4
+    Kind.Rest -> 5
+    Kind.Subcommand(_) -> 6
   }
 }
 
@@ -821,5 +1133,6 @@ fn message(error: CliError) -> Text {
     CliError.UnexpectedArgument(value) -> "unexpected argument \"${value}\""
     CliError.MissingCommand -> "missing command"
     CliError.UnknownCommand(name) -> "unknown command \"${name}\""
+    CliError.InvalidEnvironment(variable, value, expected) -> "invalid value \"${value}\" in ${variable}: expected ${expected}"
   }
 }

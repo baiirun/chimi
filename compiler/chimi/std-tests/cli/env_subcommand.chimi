@@ -1,0 +1,44 @@
+import std/cli as Cli.{CliError, Exit, Parsed}
+import std/list as List
+import std/map as Map.{Map}
+import std/option as Option.{None, Option, Some}
+import std/result as Result.{Err}
+import std/test as Test
+import std/text as Text
+
+const count = Cli.env(Cli.option("count", "n", "How many times", Cli.int), "GREET_COUNT")
+const loud = Cli.env(Cli.flag("loud", "l", "Shout"), "GREET_LOUD")
+const color = Cli.env(Cli.switch("color", "", "Color the output", True), "GREET_COLOR")
+const include = Cli.env(Cli.repeated("include", "I", "Add a directory", Cli.path), "GREET_INCLUDE")
+const name = Cli.argument("name", "Who", Cli.text)
+const greet = Cli.command("greet", "Greet someone", [Cli.arg(count), Cli.arg(loud), Cli.arg(color), Cli.arg(include), Cli.arg(name)])
+
+fn environment(pairs: List<(Text, Text)>) -> Map<Text, Text> {
+  Map.from(pairs)
+}
+
+fn parsed(arguments: List<Text>, pairs: List<(Text, Text)>) -> Parsed {
+  Cli.parse_with_environment(greet, arguments, environment(pairs))
+}
+
+fn usage_error(arguments: List<Text>, pairs: List<(Text, Text)>) -> (CliError, Text) {
+  case Result.capture(fn() { parsed(arguments, pairs) }) {
+    Err(Exit.Usage(error, message)) -> (error, message)
+    _ -> Test.fail("expected a usage failure")
+  }
+}
+const verbose = Cli.env(Cli.flag("verbose", "v", "Say more"), "TOOL_VERBOSE")
+const add = Cli.subcommand(Cli.command("add", "Add an item", [Cli.arg(verbose)]))
+const tool = Cli.command("tool", "Keep a list", [Cli.arg(add)])
+
+fn chosen(sub: Option<Parsed>) -> Parsed {
+  case sub {
+    Some(parsed) -> parsed
+    None -> Test.fail("expected the subcommand to be chosen")
+  }
+}
+
+test "a subcommand's option takes its variable too" {
+  let run = Cli.parse_with_environment(tool, ["add"], environment([("TOOL_VERBOSE", "1")]))
+  Test.assert_equal(Cli.get(chosen(Cli.get(run, add)), verbose), True)
+}

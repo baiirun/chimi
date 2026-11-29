@@ -279,3 +279,86 @@ fn a_type_of_the_same_name_is_an_ordinary_value() {
     );
     check(&scratch, &[], 0, "", "", "");
 }
+
+const COMPLETED: &str = r#"import std/cli as Cli.{Exit, Shell}
+import std/io.{Console}
+
+const all = Cli.flag("all", "a", "Include hidden items")
+const list = Cli.subcommand(Cli.command("list", "List the items", [Cli.arg(all)]))
+const item = Cli.argument("item", "What to add", Cli.text)
+const color = Cli.switch("color", "", "Color it", True)
+const add = Cli.subcommand(Cli.command("add", "Add an item", [Cli.arg(color), Cli.arg(item)]))
+const depth = Cli.option("depth", "d", "How deep it's kept", Cli.int)
+const tool = Cli.version(Cli.command("tool", "Keep a list", [Cli.arg(depth), Cli.arg(list), Cli.arg(add)]), "1.0")
+
+pub fn main(arguments: List<Text>) -> Exit needs { console: Console } {
+  let shell = case arguments {
+    ["fish"] -> Shell.Fish
+    ["zsh"] -> Shell.Zsh
+    _ -> Shell.Bash
+  }
+  console.write_line(Cli.completion(tool, shell))
+  Exit.Code(0)
+}
+"#;
+
+/// What the generated bash script offers for each line typed so far, the
+/// last word being the one completed.
+fn bash_completions(script: &str, lines: &[&[&str]]) -> Vec<String> {
+    let mut program = format!("{script}\n");
+    for words in lines {
+        let quoted: Vec<String> = words.iter().map(|word| format!("'{word}'")).collect();
+        program.push_str(&format!(
+            "COMP_WORDS=({}); COMP_CWORD={}; COMPREPLY=(); _tool_complete; echo \"${{COMPREPLY[*]}}\"\n",
+            quoted.join(" "),
+            words.len() - 1
+        ));
+    }
+    let output = Command::new("bash")
+        .args(["--norc", "--noprofile", "-c", &program])
+        .output()
+        .expect("run bash");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn the_bash_completion_offers_the_words_each_command_takes() {
+    let scratch = Scratch::new("completion", COMPLETED);
+    let mut scripts = Vec::new();
+    for shell in ["bash", "zsh", "fish"] {
+        let native = scratch.native(&[shell]);
+        let interpreted = scratch.interpreted(&[shell]);
+        assert_eq!(native.status, Some(0), "{}", native.stderr);
+        assert_eq!(native.stdout, interpreted.stdout, "{shell}");
+        scripts.push(native.stdout);
+    }
+    assert_eq!(
+        bash_completions(
+            &scripts[0],
+            &[
+                &["tool", ""],
+                &["tool", "l"],
+                &["tool", "list", "--"],
+                &["tool", "-d", "3", "add", "--"],
+                &["tool", "--v"],
+            ]
+        ),
+        [
+            "list add --depth -d --help -h --version",
+            "list",
+            "--all --help",
+            "--color --no-color --help",
+            "--version",
+        ]
+    );
+    // zsh runs the bash script through bashcompinit.
+    assert!(scripts[1].starts_with("#compdef tool\nautoload -U +X bashcompinit && bashcompinit\n"));
+    assert!(scripts[1].ends_with(&scripts[0]));
+    assert!(scripts[2].contains(
+        "complete -c 'tool' -n __fish_use_subcommand -l depth -s d -r -d 'How deep it'\\''s kept'\n"
+    ));
+    assert!(scripts[2].contains(
+        "complete -c 'tool' -n '__fish_seen_subcommand_from add' -l no-color -d 'Color it'\n"
+    ));
+}
