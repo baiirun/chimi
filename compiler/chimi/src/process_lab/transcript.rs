@@ -4,7 +4,7 @@
 
 use crate::json::{JsonData, decode_json};
 
-const SCHEMA: &str = "chimi.runtime.v1";
+const SCHEMA: &str = "chimi.runtime.v2";
 const CLOCK_ADVANCED: &str = "clock_advanced";
 const SIGNAL_RECEIVED: &str = "clock_signal_received";
 const PROCESS_SEND: &str = "process_send";
@@ -498,7 +498,7 @@ mod tests {
     use super::*;
 
     const ENVELOPE: &str =
-        r#""schema":"chimi.runtime.v1","computation":"app/main.main","execution_id":"lab""#;
+        r#""schema":"chimi.runtime.v2","computation":"app/main.main","execution_id":"lab""#;
 
     /// One runner line. `identities` and `attributes` are JSON members
     /// without braces.
@@ -984,7 +984,7 @@ mod tests {
             ("not JSON", "{".to_owned()),
             (
                 "foreign schema",
-                started(1, 0).replace("chimi.runtime.v1", "chimi.runtime.v0"),
+                started(1, 0).replace("chimi.runtime.v2", "chimi.runtime.v0"),
             ),
             (
                 "repeated sequence",

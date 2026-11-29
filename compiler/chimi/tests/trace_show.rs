@@ -117,27 +117,27 @@ fn without_a_source_locations_are_file_offsets() {
 }
 
 const SCHEDULER: &str = concat!(
-    r#"{"schema":"chimi.runtime.v1","event":"computation_started","sequence":0,"computation":"main","execution_id":"x","span_id":1,"parent_span_id":null,"file_id":0,"source_start":0,"source_end":5,"operation":"computation","attributes":{}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"computation_started","sequence":0,"computation":"main","execution_id":"x","span_id":1,"parent_span_id":null,"file_id":0,"source_start":0,"source_end":5,"operation":"computation","attributes":{}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"dependency_called","sequence":1,"computation":"main","execution_id":"x","span_id":2,"parent_span_id":1,"file_id":0,"source_start":2,"source_end":4,"operation":"dependency_call","attributes":{"requirement":"payment","method":"charge"}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"dependency_called","sequence":1,"computation":"main","execution_id":"x","span_id":2,"parent_span_id":1,"file_id":0,"source_start":2,"source_end":4,"operation":"dependency_call","attributes":{"requirement":"payment","method":"charge"}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"task_started","sequence":2,"computation":"main","execution_id":"x","task_id":1,"parent_task_id":null,"attributes":{}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"task_started","sequence":2,"computation":"main","execution_id":"x","task_id":1,"parent_task_id":null,"attributes":{}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"task_started","sequence":3,"computation":"main","execution_id":"x","task_id":2,"parent_task_id":1,"attributes":{}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"task_started","sequence":3,"computation":"main","execution_id":"x","task_id":2,"parent_task_id":1,"attributes":{}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"task_parked","sequence":4,"computation":"main","execution_id":"x","task_id":2,"parent_task_id":1,"channel_id":null,"attributes":{}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"task_parked","sequence":4,"computation":"main","execution_id":"x","task_id":2,"parent_task_id":1,"channel_id":null,"attributes":{}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"channel_receive_parked","sequence":5,"computation":"main","execution_id":"x","task_id":2,"parent_task_id":1,"channel_id":7,"attributes":{}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"channel_receive_parked","sequence":5,"computation":"main","execution_id":"x","task_id":2,"parent_task_id":1,"channel_id":7,"attributes":{}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"task_terminal","sequence":5,"computation":"main","execution_id":"x","task_id":1,"parent_task_id":null,"attributes":{}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"task_terminal","sequence":5,"computation":"main","execution_id":"x","task_id":1,"parent_task_id":null,"attributes":{}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"process_terminated","sequence":6,"computation":"main","execution_id":"x","incarnation_id":3,"attributes":{"cause":"defected","name":"worker","defect":"index out of range"}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"process_terminated","sequence":6,"computation":"main","execution_id":"x","incarnation_id":3,"attributes":{"cause":"defected","name":"worker","defect":"index out of range"}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"process_terminated","sequence":7,"computation":"main","execution_id":"x","incarnation_id":4,"attributes":{"cause":"returned","name":"quiet"}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"process_terminated","sequence":7,"computation":"main","execution_id":"x","incarnation_id":4,"attributes":{"cause":"returned","name":"quiet"}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","event":"computation_completed","sequence":8,"computation":"main","execution_id":"x","span_id":1,"parent_span_id":null,"file_id":0,"source_start":0,"source_end":5,"operation":"computation","attributes":{"outcome":"success"}}"#,
+    r#"{"schema":"chimi.runtime.v2","event":"computation_completed","sequence":8,"computation":"main","execution_id":"x","span_id":1,"parent_span_id":null,"file_id":0,"source_start":0,"source_end":5,"operation":"computation","attributes":{"outcome":"success"}}"#,
     "\n",
-    r#"{"schema":"chimi.runtime.v1","outcome":"success","value":1}"#,
+    r#"{"schema":"chimi.runtime.v2","outcome":"success","value":1}"#,
     "\n",
 );
 
@@ -208,7 +208,7 @@ fn a_record_that_is_not_runtime_telemetry_is_an_error() {
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
-            "chimi: {}: line 12: not a chimi.runtime.v1 record\n",
+            "chimi: {}: line 12: not a chimi.runtime.v2 record\n",
             trace.display()
         )
     );
@@ -242,7 +242,7 @@ fn a_deep_chain_is_listed_without_deep_recursion_or_indentation() {
             (span - 1).to_string()
         };
         text.push_str(&format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"event\":\"operation_started\",\"execution_id\":\"x\",\"span_id\":{span},\"parent_span_id\":{parent},\"operation\":\"call\",\"attributes\":{{}}}}\n"
+            "{{\"schema\":\"chimi.runtime.v2\",\"event\":\"operation_started\",\"execution_id\":\"x\",\"span_id\":{span},\"parent_span_id\":{parent},\"operation\":\"call\",\"attributes\":{{}}}}\n"
         ));
     }
     let trace = directory.join("trace.jsonl");
@@ -269,10 +269,10 @@ fn an_outcome_belongs_to_the_execution_just_before_it() {
     let directory = scratch("two-executions");
     let event = |id: &str| {
         format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"event\":\"task_started\",\"execution_id\":\"{id}\",\"task_id\":1,\"attributes\":{{}}}}\n"
+            "{{\"schema\":\"chimi.runtime.v2\",\"event\":\"task_started\",\"execution_id\":\"{id}\",\"task_id\":1,\"attributes\":{{}}}}\n"
         )
     };
-    let outcome = "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":1}\n";
+    let outcome = "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":1}\n";
     let trace = directory.join("trace.jsonl");
     std::fs::write(
         &trace,
@@ -728,7 +728,7 @@ fn a_file_id_without_a_recorded_module_names_no_place() {
 
 fn timed(event: &str, sequence: u32, id: &str, span: u32, parent: &str, extra: &str, time: u64) -> String {
     format!(
-        "{{\"schema\":\"chimi.runtime.v1\",\"event\":\"{event}\",\"sequence\":{sequence},\"computation\":\"main\",\"execution_id\":\"{id}\",\"span_id\":{span},\"parent_span_id\":{parent},\"file_id\":0,\"source_start\":0,\"source_end\":5,\"operation\":\"call\",\"attributes\":{{{extra}\"time_ns\":{time}}}}}\n"
+        "{{\"schema\":\"chimi.runtime.v2\",\"event\":\"{event}\",\"sequence\":{sequence},\"computation\":\"main\",\"execution_id\":\"{id}\",\"span_id\":{span},\"parent_span_id\":{parent},\"file_id\":0,\"source_start\":0,\"source_end\":5,\"operation\":\"call\",\"attributes\":{{{extra}\"time_ns\":{time}}}}}\n"
     )
 }
 
@@ -779,7 +779,7 @@ fn a_timed_run_shows_how_long_each_span_took() {
 #[test]
 fn two_runs_under_one_execution_id_stay_apart() {
     let directory = scratch("reruns");
-    let outcome = "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":1}\n";
+    let outcome = "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":1}\n";
     let run = || {
         [
             timed("computation_started", 0, "x", 1, "null", "", 0),
@@ -809,9 +809,9 @@ fn a_process_is_named_from_its_start() {
     std::fs::write(
         &trace,
         concat!(
-            r#"{"schema":"chimi.runtime.v1","event":"process_started","sequence":0,"computation":"main","execution_id":"x","incarnation_id":2,"attributes":{"name":"main.worker","cause":null}}"#,
+            r#"{"schema":"chimi.runtime.v2","event":"process_started","sequence":0,"computation":"main","execution_id":"x","incarnation_id":2,"attributes":{"name":"main.worker","cause":null}}"#,
             "\n",
-            r#"{"schema":"chimi.runtime.v1","event":"process_terminated","sequence":1,"computation":"main","execution_id":"x","incarnation_id":2,"attributes":{"cause":"defected","name":null,"defect":"boom"}}"#,
+            r#"{"schema":"chimi.runtime.v2","event":"process_terminated","sequence":1,"computation":"main","execution_id":"x","incarnation_id":2,"attributes":{"cause":"defected","name":null,"defect":"boom"}}"#,
             "\n",
         ),
     )

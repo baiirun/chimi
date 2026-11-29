@@ -86,7 +86,7 @@ fn run_both(name: &str, source: &str) -> String {
     assert_inspection_survives_every_offset(source);
     std::fs::remove_dir_all(scratch).unwrap();
     interpreted_outcome
-        .strip_prefix("{\"schema\":\"chimi.runtime.v1\",")
+        .strip_prefix("{\"schema\":\"chimi.runtime.v2\",")
         .and_then(|rest| rest.strip_suffix('}'))
         .unwrap_or_else(|| panic!("unexpected outcome line: {interpreted_outcome}"))
         .to_owned()

@@ -1,1 +1,1 @@
-{"schema":"chimi.runtime.v1","outcome":"cancellation","reason":"requested before the next semantic operation"}
+{"schema":"chimi.runtime.v2","outcome":"cancellation","reason":"requested before the next semantic operation"}

@@ -700,7 +700,7 @@ fn simulation() -> bool {
 }
 
 fn success(value: i64) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 /// Builds `program` and runs it `runs` times on each of 1, 2, 4 and 8

@@ -221,7 +221,7 @@ fn run_executes_source_and_writes_structured_events_and_outcome_to_their_sinks()
     assert_eq!(
         run.outcome,
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",",
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",",
             "\"value\":{\"type\":\"Answer\",\"fields\":{\"value\":42}}}\n"
         )
     );
@@ -265,7 +265,7 @@ fn run_writes_console_output_and_only_the_sinks_it_is_given() {
     assert_eq!(String::from_utf8_lossy(&outcome_only.stdout), "Hello, world!\n");
     assert_eq!(
         std::fs::read_to_string(scratch.join("outcome.jsonl")).unwrap(),
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":7}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":7}\n"
     );
 
     // An existing sink stops the run before the program writes anything.
@@ -385,7 +385,7 @@ fn a_relocated_compiler_builds_a_program_that_starts_tasks() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(
         std::fs::read_to_string(outcome).unwrap(),
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -441,7 +441,7 @@ fn a_relocated_compiler_builds_a_program_that_decodes_json_without_tasks() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(
         std::fs::read_to_string(outcome).unwrap(),
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":\"{\\\"a\\\":null,\\\"b\\\":[1,\\\"\u{e9}\\\"]}expected a JSON value\"}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":\"{\\\"a\\\":null,\\\"b\\\":[1,\\\"\u{e9}\\\"]}expected a JSON value\"}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -506,7 +506,7 @@ fn build_links_a_runnable_executable_and_reports_its_artifacts() {
     assert_eq!(
         execution.outcome,
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",",
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",",
             "\"value\":{\"type\":\"Answer\",\"fields\":{\"value\":42}}}\n"
         )
     );
@@ -623,7 +623,7 @@ fn build_reads_the_standard_tree_from_a_std_dir_override() {
     let execution = execute_native(&executable, &scratch, "std-dir", "off");
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":43}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":43}\n"
     );
 
     std::fs::remove_dir_all(scratch).unwrap();
@@ -883,7 +883,7 @@ fn std_dir_override_applies_to_a_root_project() {
     let execution = execute_native(&executable, &scratch, "std-dir-root", "off");
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -933,7 +933,7 @@ fn native_source_executes_task_start_and_result() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -975,7 +975,7 @@ fn native_task_with_a_body_that_cannot_fail_builds_and_runs() {
     let execution = execute_native(&executable, &scratch, "native-task-infallible", "off");
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":43}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":43}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1029,7 +1029,7 @@ fn native_source_executes_bounded_channel_send_close_and_receive() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1087,7 +1087,7 @@ fn native_source_suspends_a_task_on_a_rendezvous_channel() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":49}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":49}\n"
     );
     assert!(execution.telemetry.is_empty());
 
@@ -1179,7 +1179,7 @@ fn native_source_transfers_an_exclusive_receiver_to_a_child() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1225,7 +1225,7 @@ fn native_channel_close_recovers_the_unaccepted_value() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1278,7 +1278,7 @@ fn native_channel_send_recovers_a_struct_through_a_variant_pattern() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":7}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":7}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1327,7 +1327,7 @@ fn native_task_cancel_cleans_up_a_parked_child() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1371,7 +1371,7 @@ fn native_channel_abort_discards_values_and_fails_receive_explicitly() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     assert!(
         execution
@@ -1540,7 +1540,7 @@ fn native_the_entry_is_main_and_refuses_arguments_it_cannot_take() {
     assert_eq!(execution.process.status.code(), Some(0), "{}", execution.outcome);
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     let refused = Command::new(&executable)
         .args(["--chimi-runner", "--", "extra"])
@@ -1720,7 +1720,7 @@ fn native_virtual_sleep_advances_exactly_the_requested_duration() {
         );
         assert_eq!(
             execution.outcome,
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":7}\n"
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":7}\n"
         );
         assert_eq!(clock_advances(&execution.telemetry), [30_000_000_000]);
         assert_eq!(
@@ -1785,7 +1785,7 @@ fn native_virtual_sleepers_wake_in_deadline_order() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":12}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":12}\n"
     );
     assert_eq!(clock_advances(&execution.telemetry), [1_000_000, 2_000_000]);
     assert_eq!(
@@ -1846,7 +1846,7 @@ fn native_settle_runs_woken_work_before_time_moves() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     assert_eq!(clock_advances(&execution.telemetry), [1_000_000]);
     assert_eq!(
@@ -2116,7 +2116,7 @@ fn native_cancelling_a_sleeping_task_removes_its_timer() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":0}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":0}\n"
     );
     assert_eq!(
         clock_advances(&execution.telemetry),
@@ -2249,13 +2249,13 @@ fn native_runner_separates_versioned_telemetry_outcome_and_application_streams()
     assert!(
         telemetry
             .lines()
-            .all(|line| line.starts_with("{\"schema\":\"chimi.runtime.v1\",\"event\":"))
+            .all(|line| line.starts_with("{\"schema\":\"chimi.runtime.v2\",\"event\":"))
     );
     assert!(telemetry.contains("\"execution_id\":\"separated-run\""));
     assert_eq!(
         std::fs::read_to_string(&outcome).unwrap(),
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",",
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",",
             "\"value\":{\"type\":\"Answer\",\"fields\":{\"value\":42}}}\n",
         )
     );
@@ -2300,7 +2300,7 @@ fn a_native_trace_names_roots_outcomes_and_escapes_text() {
     let lines: Vec<&str> = telemetry.lines().collect();
     assert!(
         lines[0].starts_with(concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_started\",\"sequence\":0,",
+            "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_started\",\"sequence\":0,",
             "\"computation\":\"main\",\"execution_id\":\"q\\\"b\\\\s\\tt\\nn\\u0001c\",",
             "\"span_id\":1,\"parent_span_id\":null,",
         )),
@@ -2489,7 +2489,7 @@ fn native_main_receives_arguments_and_uses_real_scoped_host_io() {
     );
     assert_eq!(
         std::fs::read_to_string(outcome).unwrap(),
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{\"type\":\"Void\"}}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{\"type\":\"Void\"}}\n"
     );
     let telemetry = std::fs::read_to_string(telemetry).unwrap();
     assert!(telemetry.contains("\"method\":\"process_utf8_lines\""));
@@ -2684,7 +2684,7 @@ fn build_loads_and_links_an_explicit_multi_module_project() {
     assert!(execution.telemetry.is_empty());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
 
     std::fs::remove_dir_all(scratch).unwrap();
@@ -2715,7 +2715,7 @@ fn build_executes_virtual_json_and_map_standard_modules() {
     assert_eq!(
         execution.outcome,
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",",
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",",
             "\"value\":\"{\\\"alpha\\\":1,\\\"zeta\\\":2}\"}\n"
         )
     );
@@ -2746,7 +2746,7 @@ fn native_concurrency_pipeline_forces_the_connected_runtime() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":25}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":25}\n"
     );
     for event in [
         "channel_send_parked",
@@ -2871,7 +2871,7 @@ fn native_json_decode_reports_malformed_input_as_an_expected_failure() {
     let execution = execute_native(&executable, &scratch, "malformed-json", "off");
     assert_eq!(execution.process.status.code(), Some(1));
     assert!(execution.outcome.starts_with(concat!(
-        "{\"schema\":\"chimi.runtime.v1\",",
+        "{\"schema\":\"chimi.runtime.v2\",",
         "\"outcome\":\"expected_failure\",\"error\":",
         "{\"type\":\"DecodeError\",\"variant\":\"InvalidJson\""
     )));
@@ -2921,7 +2921,7 @@ fn native_function_values_retain_provisioned_requirements() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
 
     std::fs::remove_dir_all(scratch).unwrap();
@@ -3145,7 +3145,7 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
     for sequence in 0..allocation_records {
         allocation_source.push_str(&format!(
             concat!(
-                "{{\"schema\":\"chimi.runtime.v1\",",
+                "{{\"schema\":\"chimi.runtime.v2\",",
                 "\"event\":\"operation_completed\",\"sequence\":{},",
                 "\"execution_id\":\"allocation\",\"computation\":\"main\",",
                 "\"operation\":\"call\"}}\n"
@@ -3154,7 +3154,7 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         ));
     }
     allocation_source
-        .push_str("{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n");
+        .push_str("{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n");
     std::fs::write(&allocation_input, allocation_source).unwrap();
     let memory_report = scratch.join("allocation-memory.json");
     let allocation = Command::new(&executable)
@@ -3225,7 +3225,7 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         (
             "event",
             concat!(
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"unknown\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"unknown\",",
                 "\"sequence\":0,\"execution_id\":\"one\",\"computation\":\"main\"}\n",
             ),
             "\"type\":\"TraceError\",\"variant\":\"InvalidEvent\",\"fields\":{\"line\":1}",
@@ -3233,7 +3233,7 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         (
             "missing-outcome",
             concat!(
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_started\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_started\",",
                 "\"sequence\":0,\"execution_id\":\"one\",\"computation\":\"main\"}\n",
             ),
             "\"type\":\"TraceError\",\"variant\":\"MissingOutcome\",\"fields\":{\"line\":2}",
@@ -3241,9 +3241,9 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         (
             "mixed-execution",
             concat!(
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_started\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_started\",",
                 "\"sequence\":0,\"execution_id\":\"one\",\"computation\":\"main\"}\n",
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_completed\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_completed\",",
                 "\"sequence\":1,\"execution_id\":\"two\",\"computation\":\"main\"}\n",
             ),
             "\"type\":\"TraceError\",\"variant\":\"MixedExecution\",\"fields\":{\"line\":2}",
@@ -3251,9 +3251,9 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         (
             "sequence",
             concat!(
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_started\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_started\",",
                 "\"sequence\":1,\"execution_id\":\"one\",\"computation\":\"main\"}\n",
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_completed\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_completed\",",
                 "\"sequence\":1,\"execution_id\":\"one\",\"computation\":\"main\"}\n",
             ),
             "\"type\":\"TraceError\",\"variant\":\"InvalidSequence\",\"fields\":{\"line\":2}",
@@ -3261,9 +3261,9 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         (
             "mixed-computation",
             concat!(
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_started\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_started\",",
                 "\"sequence\":0,\"execution_id\":\"one\",\"computation\":\"main\"}\n",
-                "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_completed\",",
+                "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_completed\",",
                 "\"sequence\":1,\"execution_id\":\"one\",\"computation\":\"other\"}\n",
             ),
             "\"type\":\"TraceError\",\"variant\":\"MixedComputation\",\"fields\":{\"line\":2}",
@@ -3271,8 +3271,8 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         (
             "after-outcome",
             concat!(
-                "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":1}\n",
-                "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":1}\n",
+                "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":1}\n",
+                "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":1}\n",
             ),
             "\"type\":\"TraceError\",\"variant\":\"RecordAfterOutcome\",\"fields\":{\"line\":2}",
         ),
@@ -3291,7 +3291,7 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
     }
 
     let oversized = scratch.join("oversized-summary-input.jsonl");
-    std::fs::write(&oversized, "{\"schema\":\"chimi.runtime.v1\"}\n").unwrap();
+    std::fs::write(&oversized, "{\"schema\":\"chimi.runtime.v2\"}\n").unwrap();
     let execution = summarize(&oversized, "oversized", "off", Some(8));
     assert_eq!(execution.process.status.code(), Some(1));
     assert!(execution.process.stdout.is_empty());
@@ -3439,7 +3439,7 @@ fn a_fresh_project_links_the_compilers_prebuilt_runtime_without_compiling_it() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
 
     std::fs::remove_dir_all(scratch).unwrap();
@@ -3502,7 +3502,7 @@ fn a_sanitized_build_compiles_its_own_runtime_and_links_the_sanitizers() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
 
     // The ordinary build after it neither reuses the sanitized archive nor
@@ -3565,7 +3565,7 @@ fn a_c_compiler_unlike_the_one_that_prebuilt_the_runtime_compiles_it_per_project
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
 
     let warm = build_cache_report(&scratch, &project, &executable, &path);
@@ -3635,7 +3635,7 @@ fn build_reuses_unchanged_artifacts_and_invalidates_only_changed_core_inputs() {
     assert!(execution.process.status.success());
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":43}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":43}\n"
     );
 
     std::fs::remove_dir_all(scratch).unwrap();
@@ -3666,7 +3666,7 @@ fn direct_integer_build_preserves_off_boundary_and_full_trace_behavior() {
     assert!(off.telemetry.is_empty());
     assert_eq!(
         off.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":-529}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":-529}\n"
     );
     let boundaries = execute_native(&executable, &scratch, "direct-boundaries", "boundaries");
     assert_eq!(boundaries.telemetry.lines().count(), 2);
@@ -3730,7 +3730,7 @@ fn run_executes_the_checkout_forcing_program_with_dependency_traces() {
     assert_eq!(
         run.outcome,
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",",
+            "{\"schema\":\"chimi.runtime.v2\",",
             "\"outcome\":\"success\",\"value\":{\"type\":\"Order\",",
             "\"fields\":{\"id\":{\"type\":\"OrderId\",",
             "\"fields\":{\"value\":\"order-1\"}}}}}\n"
@@ -4006,7 +4006,7 @@ fn run_passes_arguments_after_the_separator_to_main_like_a_native_build() {
     assert_eq!(
         outcome,
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",",
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",",
             "\"value\":[\"first\",\"two words\",\"--\",\"-o\",\"\"]}\n"
         )
     );
@@ -4053,7 +4053,7 @@ fn run_rejects_arguments_a_zero_input_main_cannot_take_and_unseparated_arguments
     assert!(plain.status.success());
     assert_eq!(
         outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     let (separated, _) = chimi_run(&scratch, "answer.chimi", &["--"]);
     assert!(separated.status.success());
@@ -4090,7 +4090,7 @@ fn explicit_project_root_loads_and_executes_imported_modules() {
     assert!(run.output.stderr.is_empty());
     assert_eq!(
         run.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
 }
 
@@ -4441,7 +4441,7 @@ fn native_loop_runs_a_million_passes() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":1000000}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":1000000}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -4490,7 +4490,7 @@ fn native_loop_consumes_a_channel_until_drained() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":15}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":15}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -4604,7 +4604,7 @@ fn native_nested_loop_region_counts_reach_the_outer_region() {
     );
     assert_eq!(
         std::fs::read_to_string(outcome).unwrap(),
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":240160}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":240160}\n"
     );
     let memory_report = std::fs::read_to_string(memory_report).unwrap();
     let collections = json_u64_field(&memory_report, "scoped_collections");
@@ -4654,7 +4654,7 @@ fn native_integer_loop_runs_as_direct_passes() {
     );
     assert_eq!(
         std::fs::read_to_string(outcome).unwrap(),
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":100000}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":100000}\n"
     );
     let memory_report = std::fs::read_to_string(memory_report).unwrap();
     assert_eq!(json_u64_field(&memory_report, "scoped_collections"), 0);
@@ -4688,7 +4688,7 @@ fn native_traced_integer_loop_reports_every_pass() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":5}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":5}\n"
     );
     let passes = execution
         .telemetry
@@ -5140,7 +5140,7 @@ fn native_lists_longer_than_one_vector_leaf_round_trip_through_json() {
     assert_eq!(
         execution.outcome,
         format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":\"[[{}],0,40]\"}}\n",
+            "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":\"[[{}],0,40]\"}}\n",
             numbers.join(",")
         )
     );
@@ -5178,7 +5178,7 @@ fn native_skipped_boolean_operand_sends_nothing() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":false}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":false}\n"
     );
     let sends = execution
         .telemetry
@@ -5232,7 +5232,7 @@ fn native_boolean_operand_parks_on_receive_then_succeeds() {
     );
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":true}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":true}\n"
     );
     assert!(
         execution
@@ -5935,7 +5935,7 @@ fn native_children_keep_using_a_channel_whose_creator_dropped_its_endpoints() {
     let execution = execute_native(&executable, &scratch, "held", "off");
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":1225}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":1225}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -5969,7 +5969,7 @@ fn native_a_receiver_that_outlives_its_sender_still_receives_the_queued_message(
     let execution = execute_native(&executable, &scratch, "receiver-only", "off");
     assert_eq!(
         execution.outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -6073,7 +6073,7 @@ fn native_a_value_a_finished_task_put_on_a_channel_survives_its_heap() {
     // 3 * 1,000 garbage elements the churn made.
     assert_eq!(
         outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":7031}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":7031}\n"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -6147,7 +6147,7 @@ fn native_capability_defect(name: &str, main: &str) -> String {
         execution.outcome
     );
     let outcome = execution.outcome.trim_end().to_owned();
-    let prefix = "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"defect\",\"message\":\"";
+    let prefix = "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"defect\",\"message\":\"";
     let message = outcome
         .strip_prefix(prefix)
         .and_then(|rest| rest.split_once('"'))
@@ -6716,7 +6716,7 @@ fn native_tasks_capture_render_encode_and_send_deeply_nested_values() {
     assert_eq!(
         outcome.trim_end(),
         format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{{\"tuple\":[true,{{\"tuple\":[\"{rendered}\",\"{encoded}\"]}},42]}}}}"
+            "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{{\"tuple\":[true,{{\"tuple\":[\"{rendered}\",\"{encoded}\"]}},42]}}}}"
         )
     );
     std::fs::remove_dir_all(scratch).unwrap();
@@ -6882,7 +6882,7 @@ fn native_repeated_drains_of_a_list_built_outside_loops_do_not_accumulate_copies
         assert_eq!(
             outcome,
             format!(
-                "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{}}}\n",
+                "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{}}}\n",
                 u64::from(drains) << 16
             )
         );
@@ -6969,7 +6969,7 @@ fn native_matching_one_boundary_window_repeatedly_copies_it_once() {
         assert_eq!(
             outcome,
             format!(
-                "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{}}}\n",
+                "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{}}}\n",
                 u64::from(matches) * 16_383
             )
         );
@@ -7011,7 +7011,7 @@ fn native_last_element_pattern_does_not_copy_a_large_list() {
     let (outcome, memory_report) = execute_with_memory_report(&executable, &scratch);
     assert_eq!(
         outcome,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":10000}\n"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":10000}\n"
     );
     assert_eq!(
         json_u64_field(&memory_report, "list_nodes"),
@@ -7051,7 +7051,7 @@ fn native_draining_loop_allocates_a_constant_amount_per_rest_view() {
     assert_eq!(
         outcome,
         format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{elements}}}\n"
+            "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{elements}}}\n"
         )
     );
     // Unscoped bytes count too: a copy per view must fail this bound wherever the
@@ -7096,7 +7096,7 @@ fn native_debug_render_names_capabilities_without_their_contents() {
     assert_eq!(
         execution.outcome,
         concat!(
-            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":",
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":",
             "\"{ completion: <Completion>, receiver: <Receiver>, sender: <Sender> }\"}\n"
         )
     );
@@ -7256,7 +7256,7 @@ fn native_process_programs_build_and_an_unregistered_name_is_unavailable() {
         assert_eq!(
             std::fs::read_to_string(&outcome).unwrap(),
             format!(
-                "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n"
+                "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n"
             ),
             "{name}"
         );
@@ -7598,7 +7598,7 @@ fn native_process_stack_depth_and_named_defects() {
         assert_eq!(
             std::fs::read_to_string(&outcome).unwrap(),
             format!(
-                "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n"
+                "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n"
             ),
             "depth {depth}"
         );
@@ -7650,7 +7650,7 @@ fn native_host_io_keeps_text_bytes_after_nul() {
     let native = execute_native(&executable, &scratch, "text-nul", "off");
     assert_eq!(native.process.stdout, b"a\0b\n");
     let expected = concat!(
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"expected_failure\",\"error\":",
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"expected_failure\",\"error\":",
         "{\"type\":\"FileError\",\"variant\":\"Open\",\"fields\":{\"path\":\"missing\\u0000name\",",
         "\"message\":\"file name contained an unexpected NUL byte\"}}}"
     );
@@ -7725,7 +7725,7 @@ fn native_a_receiver_handed_back_to_the_parent_stays_open_after_the_child_ends()
     );
     assert_eq!(
         over_a_channel,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":5}"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":5}"
     );
     let as_its_result = native_hand_back_outcome(
         "hand-back-result",
@@ -7749,7 +7749,7 @@ fn native_a_receiver_handed_back_to_the_parent_stays_open_after_the_child_ends()
     );
     assert_eq!(
         as_its_result,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":5}"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":5}"
     );
 }
 
@@ -7788,7 +7788,7 @@ fn native_a_receiver_in_an_unreceived_message_is_returned_or_ends() {
     );
     assert_eq!(
         refused,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":5}"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":5}"
     );
     let discarded = native_hand_back_outcome(
         "hand-back-discarded",
@@ -7811,7 +7811,7 @@ fn native_a_receiver_in_an_unreceived_message_is_returned_or_ends() {
     );
     assert_eq!(
         discarded,
-        "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":7}"
+        "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":7}"
     );
     let message = native_capability_defect(
         "hand-back-in-flight",

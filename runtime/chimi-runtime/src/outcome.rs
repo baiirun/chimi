@@ -264,7 +264,7 @@ pub unsafe extern "C" fn chimi_runtime_print_outcome_v1(output: *mut libc::FILE,
     // SAFETY: the caller's contract.
     unsafe {
         let control = &*control;
-        out.bytes(b"{\"schema\":\"chimi.runtime.v1\",");
+        out.bytes(b"{\"schema\":\"chimi.runtime.v2\",");
         match control.kind {
             ControlKind::SUCCESS => {
                 out.bytes(b"\"outcome\":\"success\",\"value\":");

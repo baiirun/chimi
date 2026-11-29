@@ -3,7 +3,7 @@ import std/json as Json.{Number, Value}
 import std/map as Map.{Map}
 import std/list as List
 
-const runtime_schema = "chimi.runtime.v1"
+const runtime_schema = "chimi.runtime.v2"
 const summary_schema = "chimi.trace-summary.v1"
 const usage = "usage: chimi-trace-summary <path-or-dash>"
 

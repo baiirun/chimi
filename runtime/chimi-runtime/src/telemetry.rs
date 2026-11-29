@@ -123,7 +123,7 @@ impl Out {
         // SAFETY: the caller's contract; the lock guards the counters.
         unsafe {
             (*runtime).trace_events_constructed += 1;
-            self.bytes(b"{\"schema\":\"chimi.runtime.v1\",\"event\":");
+            self.bytes(b"{\"schema\":\"chimi.runtime.v2\",\"event\":");
             self.json(event);
             self.bytes(b",\"sequence\":");
             self.unsigned((*runtime).next_sequence);

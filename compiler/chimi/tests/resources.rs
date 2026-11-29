@@ -99,7 +99,7 @@ fn run_traced(name: &str, body: &str, trace: &str) -> Run {
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 /// The telemetry's `channel_send_accepted` events by task, as `T<id>`; they

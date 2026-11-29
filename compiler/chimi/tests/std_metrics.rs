@@ -539,7 +539,7 @@ fn a_metrics_document_without_times_is_refused() {
     let early = scratch.chimi(&["metrics", "export", "--otlp", "early.json"]);
     assert_eq!((early.status, early.stdout.as_str()), (Some(1), ""));
     assert!(early.stderr.contains("start_unix_ns is before 1970"), "{}", early.stderr);
-    std::fs::write(scratch.0.join("trace.json"), "{\"schema\":\"chimi.runtime.v1\"}\n").unwrap();
+    std::fs::write(scratch.0.join("trace.json"), "{\"schema\":\"chimi.runtime.v2\"}\n").unwrap();
     let other = scratch.chimi(&["metrics", "export", "--otlp", "trace.json"]);
     assert_eq!((other.status, other.stdout.as_str()), (Some(1), ""));
     assert!(other.stderr.contains("not a chimi.metrics.v1 document"), "{}", other.stderr);
@@ -576,7 +576,7 @@ const READ_SECOND: &str = concat!(
 fn text_outcome(lines: &str) -> String {
     let line = lines
         .lines()
-        .find(|line| line.starts_with(r#"{"schema":"chimi.runtime.v1","outcome":"success""#))
+        .find(|line| line.starts_with(r#"{"schema":"chimi.runtime.v2","outcome":"success""#))
         .unwrap_or_else(|| panic!("no success outcome in {lines}"));
     let value = line.split_once("\"value\":").expect("a value").1;
     let value = value.strip_suffix('}').unwrap_or(value);

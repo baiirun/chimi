@@ -86,7 +86,7 @@ fn run_virtual(name: &str, body: &str) -> Run {
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 fn assert_success(run: &Run, value: &str) {

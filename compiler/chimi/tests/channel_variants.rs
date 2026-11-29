@@ -133,7 +133,7 @@ fn wait_bounded(mut child: std::process::Child, scratch: &Path) -> Output {
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 fn type_codes(source: &str) -> Vec<String> {

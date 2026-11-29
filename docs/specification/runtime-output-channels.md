@@ -36,7 +36,12 @@ rotation, sampling, and durability are not part of this slice.
 - Boundary and full tracing MUST require a telemetry sink. The runtime MUST NOT
   silently discard explicitly requested telemetry.
 - Every exported event and outcome record MUST carry the exact schema identity
-  `chimi.runtime.v1`.
+  `chimi.runtime.v2`. A change that a reader of the previous form would
+  misread renames the schema; an added field does not. v2 replaced v1 when a
+  map whose keys are not Text became a list of `[key, value]` pairs instead
+  of an object keyed by each key's JSON text, which doubled in size with
+  each level of nesting (CHI-177, CHI-212). Readers MUST refuse any other
+  schema identity, v1 included, naming it.
 - Event order, identifiers, attributes, and terminal semantics MUST match the
   Rust execution oracle for the selected trace mode.
 - Runner configuration and sink-open failures happen before application
@@ -162,7 +167,7 @@ belongs to tracing.
 Telemetry contains event records only:
 
 ```json
-{"schema":"chimi.runtime.v1","event":"computation_started","sequence":0}
+{"schema":"chimi.runtime.v2","event":"computation_started","sequence":0}
 ```
 
 ### Event times
@@ -178,7 +183,7 @@ time in nanoseconds at that origin, so `start_unix_ns + time_ns` is an
 event's wall time:
 
 ```json
-{"schema":"chimi.runtime.v1","event":"computation_started","sequence":0,"attributes":{"time_ns":0,"start_unix_ns":0}}
+{"schema":"chimi.runtime.v2","event":"computation_started","sequence":0,"attributes":{"time_ns":0,"start_unix_ns":0}}
 ```
 
 - Under the virtual clock both fields MUST be determined by the program and
@@ -208,8 +213,8 @@ native runtime writes `process_body_started` when the body begins and
 `process_body_completed` when it ends:
 
 ```json
-{"schema":"chimi.runtime.v1","event":"process_body_started","sequence":214,"computation":"main","execution_id":"e","span_id":96,"parent_span_id":null,"incarnation_id":1,"operation":"process_body","attributes":{"time_ns":0}}
-{"schema":"chimi.runtime.v1","event":"process_body_completed","sequence":366,"computation":"main","execution_id":"e","span_id":96,"parent_span_id":null,"incarnation_id":1,"operation":"process_body","attributes":{"outcome":"defect","time_ns":1000000}}
+{"schema":"chimi.runtime.v2","event":"process_body_started","sequence":214,"computation":"main","execution_id":"e","span_id":96,"parent_span_id":null,"incarnation_id":1,"operation":"process_body","attributes":{"time_ns":0}}
+{"schema":"chimi.runtime.v2","event":"process_body_completed","sequence":366,"computation":"main","execution_id":"e","span_id":96,"parent_span_id":null,"incarnation_id":1,"operation":"process_body","attributes":{"outcome":"defect","time_ns":1000000}}
 ```
 
 - `span_id` is the parent span of the body's top operations, and
@@ -232,7 +237,7 @@ entry per file id, in file id order, with the module path and its
 fingerprint.
 
 ```json
-{"schema":"chimi.runtime.v1","event":"computation_started","sequence":0,"attributes":{"time_ns":0,"start_unix_ns":0,"modules":[{"path":"main","fingerprint":"bea35bbdd91a2dd4"},{"path":"std/int","fingerprint":"7d45be76ecef7aba"}]}}
+{"schema":"chimi.runtime.v2","event":"computation_started","sequence":0,"attributes":{"time_ns":0,"start_unix_ns":0,"modules":[{"path":"main","fingerprint":"bea35bbdd91a2dd4"},{"path":"std/int","fingerprint":"7d45be76ecef7aba"}]}}
 ```
 
 - Every module the build loaded MUST be listed, the standard library's
@@ -249,7 +254,7 @@ fingerprint.
   was given has no module of that path, by being the only module there with
   that fingerprint: a file built alone is the module `main`, and the same
   file in a directory is named after the file.
-- The field is additive: `chimi.runtime.v1` keeps its name, and a reader
+- The field is additive, so it did not rename the schema, and a reader
   MUST accept a `computation_started` without it, as traces written before
   it have none.
 - The native runtime writes the list from the program data the build
@@ -259,7 +264,7 @@ The outcome sink contains exactly one terminal record for an ordinary
 execution:
 
 ```json
-{"schema":"chimi.runtime.v1","outcome":"success","value":42}
+{"schema":"chimi.runtime.v2","outcome":"success","value":42}
 ```
 
 An outcome's `value` (or `error`) encodes a Chimi value as JSON. Int, Float,
