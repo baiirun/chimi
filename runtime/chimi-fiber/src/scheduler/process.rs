@@ -26,6 +26,7 @@
 //!   record is a stopped (or replaced) supervisor.
 
 use super::clock::{Instant, TimerTarget};
+use super::scope::ScopeId;
 use super::{
     ChimiProcessRequest, RequestHeader, Scheduler, SchedulerTraceEvent, TaskId, TaskOutcome,
     TaskPhase, TraceMode,
@@ -493,6 +494,10 @@ struct Supervision {
     parent: Option<(SupervisorId, MembershipId)>,
     /// The task that started this root; the root stops when it ends.
     owner: Option<TaskId>,
+    /// The owner's innermost scope when it started this root, moved down as
+    /// the owner leaves scopes. A timeout scope that fires stops the roots
+    /// started inside it, as it cancels the children started there (CHI-237).
+    started_in_scope: Option<ScopeId>,
     declared: Vec<MembershipId>,
     dynamic: Vec<MembershipId>,
     restart_times: VecDeque<Instant>,
@@ -658,11 +663,18 @@ impl Scheduler {
     ) -> Result<SupervisorId, StartError> {
         let policy = self.adopt_policy(policy);
         let supervisor = self.build_supervisor(policy, None)?;
-        self.kernel
+        let started_in_scope = owner.and_then(|task| {
+            self.tasks
+                .get(&task)
+                .and_then(|record| record.scopes.last().map(|entry| entry.id))
+        });
+        let record = self
+            .kernel
             .supervisors
             .get_mut(&supervisor)
-            .expect("just built")
-            .owner = owner;
+            .expect("just built");
+        record.owner = owner;
+        record.started_in_scope = started_in_scope;
         self.kernel.roots.push(supervisor);
         Ok(supervisor)
     }
@@ -686,6 +698,59 @@ impl Scheduler {
             .collect();
         for root in owned {
             let _ = self.stop_for(None, root);
+        }
+    }
+
+    /// The roots `task` started inside one of `scopes` that are still
+    /// running or stopping, newest first.
+    pub(super) fn scope_roots(&self, task: TaskId, scopes: &[ScopeId]) -> Vec<SupervisorId> {
+        self.kernel
+            .roots
+            .iter()
+            .rev()
+            .copied()
+            .filter(|root| {
+                self.kernel.supervisors.get(root).is_some_and(|record| {
+                    record.owner == Some(task)
+                        && record
+                            .started_in_scope
+                            .is_some_and(|scope| scopes.contains(&scope))
+                        && matches!(
+                            record.state,
+                            SupervisorState::Running | SupervisorState::Stopping
+                        )
+                })
+            })
+            .collect()
+    }
+
+    /// Stops each of `roots` still running, in order, each under its
+    /// members' own shutdown deadlines, as the task's end would. A root
+    /// already stopping finishes the stop under way.
+    pub(super) fn stop_roots(&mut self, roots: Vec<SupervisorId>) {
+        for root in roots {
+            if self.supervisor_state(root) == Some(SupervisorState::Running) {
+                let _ = self.stop_for(None, root);
+            }
+        }
+    }
+
+    /// Moves the roots `task` started inside one of `leaving` to `below`,
+    /// the scope the task is in once it has left them.
+    pub(super) fn move_scope_roots(
+        &mut self,
+        task: TaskId,
+        leaving: &[ScopeId],
+        below: Option<ScopeId>,
+    ) {
+        for record in self.kernel.supervisors.values_mut() {
+            if record.owner == Some(task)
+                && record
+                    .started_in_scope
+                    .is_some_and(|scope| leaving.contains(&scope))
+            {
+                record.started_in_scope = below;
+            }
         }
     }
 
@@ -1318,6 +1383,7 @@ impl Scheduler {
                 policy: Rc::clone(&policy),
                 parent,
                 owner: None,
+                started_in_scope: None,
                 declared: Vec::new(),
                 dynamic: Vec::new(),
                 restart_times: VecDeque::new(),
@@ -1858,6 +1924,7 @@ impl Scheduler {
         }
         if let Some(owner) = record.owner {
             self.finish_draining(owner);
+            self.wake_scope_exit(owner);
         }
         self.resume_blocked(Blocker::Supervisor(supervisor));
     }
@@ -1880,6 +1947,7 @@ impl Scheduler {
                 // and `terminate_program` only defects tasks still running.
                 if let Some(owner) = owner {
                     self.finish_draining(owner);
+                    self.wake_scope_exit(owner);
                 }
                 self.terminate_program();
             }

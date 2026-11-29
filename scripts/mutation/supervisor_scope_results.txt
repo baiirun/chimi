@@ -1,0 +1,10 @@
+# mutation run at 4f20b2e2
+BASELINE ok  [resources] (164s)
+KILLED       a root records no start scope [resources] (62s)
+KILLED       a root records the outermost scope [resources] (60s)
+KILLED       scope exit does not wait for its roots [resources] (59s)
+KILLED       scope exit does not stop its roots [resources] (58s)
+KILLED       scope exit stops its roots before its children drain [resources] (58s)
+KILLED       a retired root does not wake the scope exit [resources] (60s)
+KILLED       leaving a scope does not move its roots down [resources] (64s)
+# result: every mutant killed

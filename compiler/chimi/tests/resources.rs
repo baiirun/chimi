@@ -1059,3 +1059,622 @@ pub fn main() -> Int {
     );
     assert_eq!(result.outcome, success("2100"), "{}", result.outcome);
 }
+
+/// A process body for the supervisor-scope tests: once told where to report,
+/// it holds a resource while it waits for its next message; a graceful stop
+/// ends that wait and runs the release, which takes 2 s and then reports 7.
+const REPORTING_BODY: &str = r#"pub enum Message {
+  Start(report: Sender<Int>)
+}
+
+fn body(inbox: Inbox<Message>) -> Void needs { clock: Clock.Clock } {
+  case Process.receive(inbox) {
+    Message.Start(report) -> Resource.scoped(
+      fn() { 7 },
+      fn(held) {
+        Clock.sleep(Duration.seconds(2))
+        Channel.send(report, held)
+      },
+      fn(_held) {
+        let _ = Process.receive(inbox)
+        Void
+      },
+    )
+  }
+}
+
+fn reporting_root(report: Sender<Int>) -> Supervisor.Running needs { clock: Clock.Clock } {
+  let root = Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30))))
+  let managed = Supervisor.start_process(root, Process.spec(body, 3, Duration.seconds(10)), Supervisor.Restart.Never)
+  Process.send(Supervisor.address(managed), Message.Start(report))
+  root
+}
+
+fn take_within(receiver: Channel.Receiver<Int>, limit: Duration.Duration) -> Int needs { clock: Clock.Clock } {
+  case fn() { take(receiver) } |> Task.timeout(limit) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 0
+  }
+}
+
+"#;
+
+// Rejects a supervisor that outlives the timeout scope it was started in
+// (CHI-237): the scope fires at 1 s and stops the supervisor under its
+// member's shutdown deadline, so the release reports 7 and the timeout
+// returns once it has, at 3 s (100 + 70 + 3000). Without the stop, the
+// timeout returns at 1 s and nothing is reported (1100).
+#[test]
+fn a_timeout_stops_a_supervisor_started_inside_it() {
+    let result = run_virtual(
+        "timeout-stops-supervisor",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let _ = reporting_root(report)
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(500)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3170"), "{}", result.outcome);
+}
+
+// Rejects stopping a supervisor whose scope ended normally: the timeout's
+// body returns the supervisor at once, and it keeps running until the
+// program stops it 1 s later. Nothing is reported before that stop (0), the
+// stop's release reports 7 two seconds after it, and the program ends at
+// 3 s (1 + 0 + 70 + 3000).
+#[test]
+fn a_supervisor_outlives_a_scope_that_ends_normally() {
+    let result = run_virtual(
+        "supervisor-outlives-scope",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  case fn() { reporting_root(report) } |> Task.timeout(Duration.seconds(5)) {
+    Success(root) -> {
+      let early = take_within(reports.receiver, Duration.seconds(1))
+      Supervisor.stop(root)
+      let late = take(reports.receiver)
+      1 + early + late * 10 + Duration.to_seconds(Clock.since(start)) * 1000
+    }
+    Failure(Timeout.TimedOut(_)) -> 0
+  }
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3071"), "{}", result.outcome);
+}
+
+// Rejects stopping a supervisor started before the scope: a timeout around
+// a sleep fires at 1 s, the supervisor started earlier keeps running, and
+// nothing is reported until the program stops it (100 + 0, then 70 when the
+// stop's release reports, at 3 s).
+#[test]
+fn a_timeout_leaves_a_supervisor_started_before_it_running() {
+    let result = run_virtual(
+        "timeout-leaves-outer-supervisor",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let root = reporting_root(reports.sender)
+  let start = Clock.now()
+  let code = case fn() {
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let early = take_within(reports.receiver, Duration.milliseconds(500))
+  Supervisor.stop(root)
+  let late = take(reports.receiver)
+  code + early + late * 10 + Duration.to_seconds(Clock.since(start)) * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3170"), "{}", result.outcome);
+}
+
+// Rejects stopping a supervisor started inside a release: the timeout fires
+// at 1 s and the release, masked from it, starts a supervisor, which keeps
+// running for the release's 1 s wait (nothing reported) until the release
+// stops it itself and gets the 7, two seconds later. The release logs 7 and
+// the timeout returns at 4 s (100 + 70 + 4000).
+#[test]
+fn a_supervisor_started_in_a_release_is_not_stopped_by_the_fired_scope() {
+    let result = run_virtual(
+        "supervisor-in-release",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let incoming = reports.receiver
+  let log = Channel.bounded(4)
+  let logger = log.sender
+  let start = Clock.now()
+  let code = case fn() {
+    Resource.scoped(
+      fn() { 1 },
+      fn(_held) {
+        let root = reporting_root(report)
+        let early = take_within(incoming, Duration.seconds(1))
+        Supervisor.stop(root)
+        let late = take(incoming)
+        Channel.send(logger, early * 100 + late)
+      },
+      fn(held) {
+        Clock.sleep(Duration.seconds(10))
+        held
+      },
+    )
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take(log.receiver) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("4170"), "{}", result.outcome);
+}
+
+// Rejects a scope exit that waits on a supervisor started after its scope
+// fired (review finding): the timeout fires at 1 s while the operation waits
+// in `Supervisor.stop`, which is not withdrawn; the stop ends at 2.5 s and
+// the operation then starts a second supervisor. Leaving the fired scope
+// stops that one too, so the timeout returns once its release has reported,
+// at 4.5 s, with both supervisors' 7 reported (100 + 77 * 10 + 4000).
+#[test]
+fn a_supervisor_started_after_its_scope_fired_is_stopped_at_exit() {
+    let result = run_virtual(
+        "supervisor-after-fire",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let incoming = reports.receiver
+  let start = Clock.now()
+  let code = case fn() {
+    let first = reporting_root(report)
+    Clock.sleep(Duration.milliseconds(500))
+    Supervisor.stop(first)
+    let _ = reporting_root(report)
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  let first = take_within(incoming, Duration.milliseconds(100))
+  let second = take_within(incoming, Duration.milliseconds(100))
+  code + (first * 10 + second) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("4870"), "{}", result.outcome);
+}
+
+// Rejects a supervisor that escapes a fired scope by being started in an
+// inner scope that ended normally: the inner 5 s timeout returns the
+// supervisor at once, so it moves to the outer 1 s timeout's scope, which
+// fires and stops it; the outer timeout returns at 3 s with the 7 reported
+// (100 + 70 + 3000).
+#[test]
+fn a_supervisor_moved_out_of_an_inner_scope_is_stopped_by_the_outer_one() {
+    let result = run_virtual(
+        "supervisor-inner-scope",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let _ = fn() { reporting_root(report) } |> Task.timeout(Duration.seconds(5))
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(500)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3170"), "{}", result.outcome);
+}
+
+// Rejects a supervisor that a release leaves running past the fired scope:
+// the timeout fires at 1 s, the release starts a supervisor and returns, and
+// the supervisor, now in the fired timeout scope, is stopped there; the
+// timeout returns once its release has reported, at 3 s (100 + 70 + 3000).
+#[test]
+fn a_supervisor_a_release_leaves_running_is_stopped_by_the_fired_scope() {
+    let result = run_virtual(
+        "supervisor-left-by-release",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    Resource.scoped(
+      fn() { 1 },
+      fn(_held) {
+        let _ = reporting_root(report)
+        Void
+      },
+      fn(held) {
+        Clock.sleep(Duration.seconds(10))
+        held
+      },
+    )
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(500)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3170"), "{}", result.outcome);
+}
+
+// Rejects a `Test.capture_defect` that waits forever on a supervisor started
+// in the operation that crashed (review finding): the captured scope stops
+// it, so the test passes instead of ending in a deadlock.
+#[test]
+fn capture_defect_stops_a_supervisor_started_inside_it() {
+    let scratch = scratch_directory("capture-defect-supervisor");
+    let source = scratch.join("cases.chimi");
+    std::fs::write(
+        &source,
+        format!(
+            "{PRELUDE}import std/debug as Debug\nimport std/test as Test\n\n{}",
+            r#"test "a crash after starting a supervisor is captured" {
+  Test.capture_defect(fn() {
+    let _ = Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30))))
+    Debug.crash("boom")
+  }) |> Test.assert_equal("boom")
+}
+"#
+        ),
+    )
+    .unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_chimi"))
+        .current_dir(&scratch)
+        .arg("test")
+        .arg(&source)
+        .output()
+        .expect("run chimi test");
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    std::fs::remove_dir_all(scratch).unwrap();
+    assert!(run.status.success(), "{stdout}{}", String::from_utf8_lossy(&run.stderr));
+    assert!(stdout.contains("1 passed"), "{stdout}");
+}
+
+// Rejects stopping only the supervisors of the outermost scope: an inner 1 s
+// timeout inside an outer 10 s one fires and stops the supervisor started
+// inside it, so the inner timeout returns at 3 s with the 7 reported, and the
+// outer timeout's body then returns (100 + 70 + 3000).
+#[test]
+fn an_inner_timeout_stops_the_supervisor_started_inside_it() {
+    let result = run_virtual(
+        "supervisor-nested-timeouts",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let incoming = reports.receiver
+  let start = Clock.now()
+  let outer = case fn() {
+    let inner = case fn() {
+      let _ = reporting_root(report)
+      Clock.sleep(Duration.seconds(10))
+      0
+    } |> Task.timeout(Duration.seconds(1)) {
+      Success(value) -> value
+      Failure(Timeout.TimedOut(_)) -> 100
+    }
+    inner + take_within(incoming, Duration.milliseconds(500)) * 10 + Duration.to_seconds(Clock.since(start)) * 1000
+  } |> Task.timeout(Duration.seconds(10)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 0
+  }
+  outer
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3170"), "{}", result.outcome);
+}
+
+// Rejects a fired scope that stops its supervisor before the operation's
+// releases have run, which may still use it: the timeout fires at 1 s, the
+// operation's own release runs for 2 s, and only then does leaving the scope
+// stop the supervisor, whose release reports 7 two seconds later, at 5 s
+// (100 + 70 + 5000).
+#[test]
+fn a_fired_scope_stops_its_supervisor_after_the_releases_ran() {
+    let result = run_virtual(
+        "supervisor-stop-during-release",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let _ = reporting_root(report)
+    Resource.scoped(
+      fn() { 1 },
+      fn(_held) { Clock.sleep(Duration.seconds(2)) },
+      fn(held) {
+        Clock.sleep(Duration.seconds(10))
+        held
+      },
+    )
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(500)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("5170"), "{}", result.outcome);
+}
+
+// Rejects a fire that stops a supervisor before the operation reaches a
+// cancellation point (verifier finding): the timeout fires at 1 s while the
+// operation waits in `Supervisor.stop`; at 2.5 s it starts a member into a
+// second supervisor, which is still running, so the start succeeds and the
+// next sleep unwinds the timeout with the first's 7 (100 + 70 + 2000).
+// Stopping the second supervisor at the fire made the start fail with
+// `StartError.Stopped`, which escaped the timeout.
+#[test]
+fn a_start_after_the_scope_fired_succeeds() {
+    let result = run_virtual(
+        "supervisor-start-after-fire",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let first = reporting_root(report)
+    let second = Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30))))
+    Clock.sleep(Duration.milliseconds(500))
+    Supervisor.stop(first)
+    let _ = Supervisor.start_process(second, Process.spec(body, 3, Duration.seconds(10)), Supervisor.Restart.Never)
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(100)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("2170"), "{}", result.outcome);
+}
+
+// Rejects a fire that stops a supervisor a `Resource.scoped` acquired,
+// before its release has used it (the `Otel.export` shape): the acquire
+// starts an empty supervisor, and the release starts the reporting member
+// into it and then stops it. The start succeeds and the stop reports 7 at
+// 3 s (100 + 70 + 3000). Stopping it at the fire retires the empty
+// supervisor at once, and the release's start fails with
+// `StartError.Stopped`.
+#[test]
+fn a_fired_scope_leaves_an_acquired_supervisor_to_its_release() {
+    let result = run_virtual(
+        "supervisor-acquired",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    Resource.scoped(
+      fn() { Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30)))) },
+      fn(held) {
+        let managed = Supervisor.start_process(held, Process.spec(body, 3, Duration.seconds(10)), Supervisor.Restart.Never)
+        Process.send(Supervisor.address(managed), Message.Start(report))
+        Supervisor.stop(held)
+      },
+      fn(_held) {
+        Clock.sleep(Duration.seconds(10))
+        0
+      },
+    )
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(500)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("3170"), "{}", result.outcome);
+}
+
+// Rejects a fire that stops a supervisor before the operation reaches a
+// cancellation point (review finding): the timeout fires at 1 s while the
+// operation waits in `Supervisor.stop(first)`; at 2.5 s it sends to a member
+// of a second supervisor, which is still running, so the send succeeds, the
+// next sleep unwinds, and leaving the scope stops both (the first's 7 at
+// 2.5 s is the one taken; 100 + 70 + 4000). Stopping the second at the fire
+// made the send fail with `SendError.Unavailable`, which escaped.
+#[test]
+fn a_send_after_the_scope_fired_reaches_its_supervisor() {
+    let result = run_virtual(
+        "supervisor-send-after-fire",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let first = reporting_root(report)
+    let second = Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30))))
+    let managed = Supervisor.start_process(second, Process.spec(body, 3, Duration.seconds(10)), Supervisor.Restart.Never)
+    let early = Supervisor.address(managed)
+    Clock.sleep(Duration.milliseconds(500))
+    Supervisor.stop(first)
+    Process.send(early, Message.Start(report))
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take_within(reports.receiver, Duration.milliseconds(100)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("4170"), "{}", result.outcome);
+}
+
+// Rejects a fire that stops a supervisor a release of the same operation
+// still uses (review finding): the supervisor is started in the timeout's
+// body, outside the `Resource.scoped`, and the release starts the reporting
+// member into it and stops it. The start succeeds (1), and the stop reports
+// 7 at 3 s (10000 + 100 + 70 + 3000); stopping it at the fire made the
+// release's start fail (2).
+#[test]
+fn a_release_can_use_a_supervisor_its_operation_started() {
+    let result = run_virtual(
+        "supervisor-release-uses",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let log = Channel.bounded(4)
+  let logger = log.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let held = Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30))))
+    Resource.scoped(
+      fn() { 1 },
+      fn(_one) {
+        case Supervisor.start_process(held, Process.spec(body, 3, Duration.seconds(10)), Supervisor.Restart.Never) {
+          Success(managed) -> {
+            Process.send(Supervisor.address(managed), Message.Start(report))
+            Supervisor.stop(held)
+            Channel.send(logger, 1)
+          }
+          Failure(_) -> Channel.send(logger, 2)
+        }
+      },
+      fn(_one) {
+        Clock.sleep(Duration.seconds(10))
+        0
+      },
+    )
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_seconds(Clock.since(start))
+  code + take(log.receiver) * 10000 + take_within(reports.receiver, Duration.milliseconds(500)) * 10 + elapsed * 1000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("13170"), "{}", result.outcome);
+}
+
+// Rejects a scope exit that stops its supervisors before its children have
+// drained (verifier finding): the operation unwinds at the 1 s fire, but the
+// child it started is still in its release, which sends to the supervisor's
+// member at 1.5 s. The send succeeds (1), and only then is the supervisor
+// stopped, so the timeout returns at 3.5 s after the member's 2 s release
+// (100 + 10000 + 3500 * 100000). Stopping first made the send fail (2) and
+// the timeout return at 1.5 s.
+#[test]
+fn a_scope_stops_its_supervisors_after_its_children_drain() {
+    let result = run_virtual(
+        "supervisor-after-children",
+        &format!(
+            "{REPORTING_BODY}{}",
+            r#"pub fn main() -> Int needs { clock: Clock.Clock } {
+  let reports = Channel.bounded(4)
+  let report = reports.sender
+  let log = Channel.bounded(4)
+  let logger = log.sender
+  let start = Clock.now()
+  let code = case fn() {
+    let root = Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(1, Duration.seconds(30))))
+    let managed = Supervisor.start_process(root, Process.spec(body, 3, Duration.seconds(10)), Supervisor.Restart.Never)
+    let address = Supervisor.address(managed)
+    let _child = Task.start(fn() {
+      Resource.scoped(fn() { 1 }, fn(_h) {
+        Clock.sleep(Duration.milliseconds(500))
+        case Process.send(address, Message.Start(report)) {
+          Success(_) -> Channel.send(logger, 1)
+          Failure(_) -> Channel.send(logger, 2)
+        }
+      }, fn(h) {
+        Clock.sleep(Duration.seconds(10))
+        h
+      })
+    })
+    Clock.sleep(Duration.seconds(10))
+    0
+  } |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_)) -> 100
+  }
+  let elapsed = Duration.to_milliseconds(Clock.since(start))
+  code + take_within(log.receiver, Duration.milliseconds(100)) * 10000 + elapsed * 100000
+}
+"#
+        ),
+    );
+    assert_eq!(result.outcome, success("350010100"), "{}", result.outcome);
+}
