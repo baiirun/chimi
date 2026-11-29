@@ -1,0 +1,9 @@
+# mutation run at 3631e1741fe96e3881f102de5d09b7b2bad8a575
+# scope_state_mutations.py: 5 mutants against compiler/chimi
+BASELINE ok  [testing resources clock wait std_modules] (225s)
+KILLED       a delivered scope no longer counts as fired [testing resources clock wait std_modules] (67s)
+KILLED       leaving a draining scope does not wait for its children [testing resources clock wait std_modules] (84s)
+KILLED       cancelling a scope's children leaves it armed [testing resources clock wait std_modules] (88s)
+KILLED       an entered scope arms no timer [testing resources clock wait std_modules] (119s)
+KILLED       leaving a delivered scope says nothing was delivered [testing resources clock wait std_modules] (62s)
+# result: every mutant killed

@@ -1,0 +1,12 @@
+# mutation run at 2f124841a50c641c3de87e48a141bf347ae55efb
+# clock_tidy_mutations.py: 7 mutants against compiler/chimi
+BASELINE ok  [clock] (75s)
+BASELINE ok  [cli -- native_sleep_past_the_instant_range_defects] (8s)
+KILLED       Clock.sleep always uses the execution clock [clock] (70s)
+KILLED       Clock.sleep reads a bound provider's now but parks on the execution clock [clock] (70s)
+KILLED       Clock.sleep parks until now [clock] (67s)
+KILLED       Clock.sleep wraps past the Instant range [cli -- native_sleep_past_the_instant_range_defects] (62s)
+KILLED       the runtime's clock need has another name [clock] (66s)
+KILLED       the compiler's clock need has another name [clock] (78s)
+KILLED       the std/clock functions are not native-only [clock] (41s)
+# result: every mutant killed
