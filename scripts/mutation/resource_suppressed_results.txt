@@ -1,0 +1,12 @@
+# mutation run at fa217fc8f01a5600b970f936ea33dee3d53a3dc4
+# resource_suppressed_mutations.py: 8 mutants against compiler/chimi
+BASELINE ok  [std_modules -- standard_] (195s)
+KILLED       native scoped keeps no losing outcome [std_modules -- standard_] (78s)
+KILLED       native scoped marks a replaced use as cleanup [std_modules -- standard_] (77s)
+KILLED       native scoped marks a losing release as displaced [std_modules -- standard_] (77s)
+KILLED       native scoped keeps a losing success [std_modules -- standard_] (71s)
+KILLED       native suppressed cause keeps no reason [std_modules -- standard_] (69s)
+KILLED       interpreter scoped keeps no losing outcome [std_modules -- standard_] (97s)
+KILLED       interpreter scoped marks a replaced use as cleanup [std_modules -- standard_] (51s)
+KILLED       interpreter scoped marks a losing release as displaced [std_modules -- standard_] (22s)
+# result: every mutant killed
