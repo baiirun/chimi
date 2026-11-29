@@ -31,7 +31,7 @@
    once with the fatal code.
 
    usage: carrier-threads-stress     prints "ok" */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 /* The binding call path is Rust (chimi-runtime intrinsics/binding_calls.rs,
    handles_abi.rs); these are its exports the harness reaches into. */

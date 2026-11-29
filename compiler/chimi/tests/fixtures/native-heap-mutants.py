@@ -1,4 +1,4 @@
-"""Applies each per-owner heap mutant to runtime.c on its own, runs the tests that
+"""Applies each per-owner heap mutant to runtime_harness.h on its own, runs the tests that
 guard the decision it breaks, and restores the file. A mutant is killed when its
 test command fails or times out (300 s for a C harness).
 
@@ -6,7 +6,7 @@ usage, from the repository root:
   CHIMI_STANDALONE_RUNTIME_ARCHIVE=<path> \
     python3 compiler/chimi/tests/fixtures/native-heap-mutants.py . [mutant-name ...]
 
-The C harnesses include runtime.c, which calls the Rust runtime archive, so
+The C harnesses include runtime_harness.h, which calls the Rust runtime archive, so
 CHIMI_STANDALONE_RUNTIME_ARCHIVE names the libchimi_runtime_standalone.a that
 a build of the compiler writes to its build-script output directory
 (target/debug/build/chimi-*/out/).
@@ -16,7 +16,7 @@ Results are recorded in docs/architecture/supervised-process-runtime.md
 import os, subprocess, sys, pathlib, tempfile
 
 ROOT = pathlib.Path(sys.argv[1]).resolve()
-RUNTIME = ROOT / "compiler/chimi/runtime/native/runtime.c"
+RUNTIME = ROOT / "compiler/chimi/runtime/native/runtime_harness.h"
 SCRATCH = pathlib.Path(tempfile.mkdtemp(prefix="chimi-heap-mutants-"))
 CC = ["cc", "-std=c11", "-I", str(ROOT / "compiler/chimi/runtime/native"),
       "-I", str(ROOT / "runtime/chimi-fiber/include")]

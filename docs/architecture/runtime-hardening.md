@@ -70,7 +70,8 @@ package.
 
 ## Fuzzing
 
-`compiler/chimi/tests/fuzz/runtime-fuzz.c` includes `runtime.c` and calls the
+`compiler/chimi/tests/fuzz/runtime-fuzz.c` includes `runtime_harness.h` (which
+includes `runtime.c`) and calls the
 intrinsics a compiled program calls:
 
 | Target | Input | Output and invariants |

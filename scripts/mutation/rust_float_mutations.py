@@ -12,7 +12,7 @@ Run: scripts/mutation/mutate.py scripts/mutation/rust_float_mutations.py
 CRATE = "compiler/chimi"
 
 FLOAT = "../../runtime/chimi-runtime/src/float.rs"
-RUNTIME = "runtime/native/runtime.c"
+RUNTIME = "runtime/native/runtime_harness.h"
 
 
 def fuzz(name, file, edits):

@@ -21,7 +21,7 @@
 
    usage: native-list-fuzz SEED OPERATIONS
    Prints "fuzz ok ..." and exits 0, or prints the first mismatch and exits 1. */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 const char *CHIMI_COMPUTATION = "list-fuzz-test";
 const uint32_t CHIMI_REQUIRES_SCHEDULER = 0;

@@ -2,7 +2,7 @@
    It includes the runtime source so the static map primitives are reachable, and
    supplies an empty program so the runtime links without generated program data.
    Prints "ok" and exits nonzero on the first failure. */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 const char *CHIMI_COMPUTATION = "map-runtime-test";
 const uint32_t CHIMI_REQUIRES_SCHEDULER = 0;

@@ -15,6 +15,7 @@ CRATE = "compiler/chimi"
 EVAL = "../../runtime/chimi-runtime/src/eval.rs"
 
 R = "runtime/native/runtime.c"
+HARNESS = "runtime/native/runtime_harness.h"
 
 
 FRAGMENT = "../../runtime/chimi-runtime/src/heap/fragment.rs"
@@ -59,7 +60,7 @@ MUTATIONS = [
         "        NEXT_HEAP_OWNER.store((*heap).owner + 1, Relaxed);")], FRAGMENT),
     m("the sum skips carrier 0", [(
         "  HeapTotals sum = {0};\n  for (size_t index = 0; index < carrier_count; ++index) {",
-        "  HeapTotals sum = {0};\n  for (size_t index = 1; index < carrier_count; ++index) {")]),
+        "  HeapTotals sum = {0};\n  for (size_t index = 1; index < carrier_count; ++index) {")], HARNESS),
     m("a carrier thread does not bind its carrier", [(
         "    unsafe { chimi_runtime_carrier_bind_v1(chimi_runtime_carrier_at(index as usize)) };\n",
         "    let _ = index;\n")], file=CARRIERS),

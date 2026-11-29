@@ -1,7 +1,7 @@
 /* The C Float text code that runtime.c used before it moved to Rust
    (runtime/chimi-runtime/src/float.rs, CHI-307), kept as the oracle for
    differential fuzzing: the float target checks that both print every value
-   the same way. It is included after runtime.c; the code is the shipped code
+   the same way. It is included after runtime_harness.h; the code is the shipped code
    with its names prefixed. */
 
 /* Canonical Float text: the shortest digits that parse back to the same value,

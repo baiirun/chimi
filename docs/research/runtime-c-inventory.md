@@ -1,5 +1,7 @@
 # What is left in runtime.c (CHI-305 step 5 inventory)
 
+This inventory is historical. Since CHI-305 step 6's fifth PR, `runtime.c` holds only what has to be C (its header lists each piece and why), and the types and wrappers the C test harnesses use live in `runtime_harness.h`.
+
 Taken at main `b6f94a33` (2026-11-26). Paths are under `compiler/chimi/runtime/native/` unless stated. `runtime.c` has 11,778 lines; the ranges below are contiguous and add up to that. (Line 1's "ABI version 22" is stale; `runtime.h:8` and `native.rs:34` say 60.)
 
 ## 1. Subsystems in file order

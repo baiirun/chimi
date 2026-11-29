@@ -1,7 +1,7 @@
 /* The C JSON decoder that runtime.c used before the decoder moved to Rust
    (runtime/chimi-runtime/src/json.rs, CHI-307), kept as the oracle for
    differential fuzzing: the json target checks that both decode every input
-   to the same value or the same error. It is included after runtime.c and
+   to the same value or the same error. It is included after runtime_harness.h and
    uses its value constructors.
 
    One change from the shipped code: a duplicate key's message kept its

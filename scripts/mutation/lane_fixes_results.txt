@@ -4,7 +4,6 @@ KILLED       captures are computed before the literal's aliases [language -- a_f
 KILLED       unification has no occurs check [language -- a_type_that_must_contain_itself] (4s)
 KILLED       the occurs check skips type arguments [language -- a_type_that_must_contain_itself] (4s)
 KILLED       the spread fixture still overflows [cli -- invalid_programs_stop_at_the_owning_stage] (4s)
-KILLED       literals stop at U+0000 [language -- text_holding_nul_keeps_every_byte_on_both_backends] (9s)
 KILLED       text patterns compare as C strings [language -- text_holding_nul_keeps_every_byte_on_both_backends] (8s)
 KILLED       equal prefixes compare equal [language -- text_holding_nul_keeps_every_byte_on_both_backends] (8s)
 KILLED       contains stops at U+0000 [language -- text_holding_nul_keeps_every_byte_on_both_backends] (9s)

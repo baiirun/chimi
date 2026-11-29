@@ -8,7 +8,7 @@
 
    usage: native-heap            run every check; prints "ok"
           native-heap measure    also print per-message copy and adopt timings */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 const char *CHIMI_COMPUTATION = "heap-test";
 const uint32_t CHIMI_REQUIRES_SCHEDULER = 0;

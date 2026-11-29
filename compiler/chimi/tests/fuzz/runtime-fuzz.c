@@ -24,7 +24,7 @@
    (timestamp-c-reference.c); each checks that the two agree. The runtime is
    included whole, with the few standard constructors the targets build in
    place of a compiled program's tables. */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 /* Value helpers the C references build with; runtime.c no longer needs them,
    since the Rust runtime builds these values. */

@@ -4,7 +4,7 @@
    case and split graphemes the same way. Its tables are a frozen Unicode 17.0.0
    copy that tests/unicode_tables.rs no longer regenerates, so a Unicode update
    that changes the Rust side will show up here as a difference to review. It is
-   included after runtime.c and uses its TextBuffer and value constructors; the
+   included after runtime_harness.h and uses its TextBuffer and value constructors; the
    code is the shipped code with its names prefixed. */
 
 /* Unicode White_Space, the characters Text.trim_start and Text.trim_end remove; the

@@ -21,3 +21,5 @@ KILLED       big shifts drop the carried bits [float_text] (58s)
 KILLED       big sums drop the carry [float_text] (56s)
 KILLED       C glue drops the text [runtime_fuzz] (64s)
 # result: every mutant killed
+# CHI-305 step 6 PR 5: retargeted to runtime_harness.h
+KILLED       C glue drops the text [runtime_fuzz] (11s)

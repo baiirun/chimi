@@ -1,12 +1,13 @@
-//! `runtime.c` asserts the heap and value layout that chimi-runtime's
-//! `heap/layout.rs` mirrors (CHI-305 step 5, phase 0). This test keeps the
-//! two in step in two ways:
+//! `runtime_harness.h` asserts the heap and value layout that
+//! chimi-runtime's `heap/layout.rs` mirrors (CHI-305 step 5, phase 0); every
+//! C harness compiles the asserts. This test keeps the two in step in two
+//! ways:
 //!
-//! - The generated block of `_Static_assert`s in `runtime.c` must be exactly
-//!   what the Rust table renders, so a Rust change shows up here, and a C
-//!   change that moves a listed number fails the C compile.
-//! - Each mirrored C definition (in `runtime.c`, or `runtime.h` for the
-//!   program tables) must match its digest in
+//! - The generated block of `_Static_assert`s in `runtime_harness.h` must be
+//!   exactly what the Rust table renders, so a Rust change shows up here, and
+//!   a C change that moves a listed number fails the harnesses' C compile.
+//! - Each mirrored C definition (in `runtime_harness.h` or `runtime.c`, or
+//!   `runtime.h` for the program tables) must match its digest in
 //!   `tests/runtime_layout.digests`, so a change the numbers cannot see (an
 //!   enum constant appended, a field added in padding) fails here too, and
 //!   points at the mirror to update.
@@ -17,6 +18,7 @@
 
 use chimi_runtime::heap::layout::{C_BEGIN, C_END, c_asserts};
 
+const HARNESS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/native/runtime_harness.h");
 const RUNTIME: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/native/runtime.c");
 const HEADER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/native/runtime.h");
 const DIGESTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/runtime_layout.digests");
@@ -56,7 +58,7 @@ const DEFINITIONS: &[(&str, &str)] = &[
     ("typedef struct {\n  SmallBlock *lists[", "} SmallBlockCache;"),
     ("typedef struct { void **items;", "} PointerStack;"),
     ("typedef struct {\n  RuntimeHeap *heap;\n  AllocationArea *target;", "} FiberContext;"),
-    ("typedef struct {\n  FiberContext fiber;", "} Carrier;"),
+    ("struct Carrier {\n  FiberContext fiber;", "\n};"),
     ("typedef struct {\n  size_t total_allocated_bytes;", "} ScopeTotals;"),
     ("enum { FRAGMENT_ROOTS", "} RuntimeFragment;"),
     ("struct ChimiBindingCall {", "\n};"),
@@ -76,7 +78,7 @@ const DEFINITIONS: &[(&str, &str)] = &[
 /// The text before the block, the block itself (both marker lines
 /// included), and the text after it.
 fn split(source: &str) -> (&str, &str, &str) {
-    let start = source.find(C_BEGIN).expect("runtime.c has no generated layout block");
+    let start = source.find(C_BEGIN).expect("runtime_harness.h has no generated layout block");
     let end = source[start..].find(C_END).expect("the layout block has no end marker") + start + C_END.len();
     let end = end + usize::from(source[end..].starts_with('\n'));
     (&source[..start], &source[start..end], &source[end..])
@@ -106,7 +108,7 @@ fn digests(source: &str) -> String {
     let mut lines = String::new();
     for &(start, end) in DEFINITIONS {
         let found = source.matches(start).count();
-        assert_eq!(found, 1, "runtime.c and runtime.h should have exactly one definition starting {start:?}, has {found}");
+        assert_eq!(found, 1, "runtime_harness.h, runtime.c and runtime.h should have exactly one definition starting {start:?}, has {found}");
         let from = source.find(start).unwrap();
         let to = source[from..].find(end).unwrap_or_else(|| panic!("no {end:?} after {start:?}")) + from + end.len();
         let first = start.lines().next().unwrap();
@@ -121,24 +123,25 @@ fn blessing() -> bool {
 
 #[test]
 fn runtime_c_asserts_the_mirrored_layout() {
-    let source = std::fs::read_to_string(RUNTIME).expect("read runtime.c");
+    let source = std::fs::read_to_string(HARNESS).expect("read runtime_harness.h");
     let (before, block, after) = split(&source);
     let mut expected = String::new();
     c_asserts(&mut expected).expect("render the layout block");
     if blessing() {
-        std::fs::write(RUNTIME, format!("{before}{expected}{after}")).expect("write runtime.c");
+        std::fs::write(HARNESS, format!("{before}{expected}{after}")).expect("write runtime_harness.h");
         return;
     }
     assert!(
         block == expected,
-        "runtime.c's layout block differs from chimi-runtime heap/layout.rs; rerun with \
-         CHIMI_LAYOUT_BLESS=1 and check that runtime.c still compiles\n--- runtime.c\n{block}\n--- layout.rs\n{expected}"
+        "runtime_harness.h's layout block differs from chimi-runtime heap/layout.rs; rerun with \
+         CHIMI_LAYOUT_BLESS=1 and check that the harnesses still compile\n--- runtime_harness.h\n{block}\n--- layout.rs\n{expected}"
     );
 }
 
 #[test]
 fn the_mirrored_c_definitions_are_unchanged() {
-    let source = std::fs::read_to_string(RUNTIME).expect("read runtime.c")
+    let source = std::fs::read_to_string(HARNESS).expect("read runtime_harness.h")
+        + &std::fs::read_to_string(RUNTIME).expect("read runtime.c")
         + &std::fs::read_to_string(HEADER).expect("read runtime.h");
     let actual = digests(&source);
     if blessing() {
@@ -154,7 +157,7 @@ fn the_mirrored_c_definitions_are_unchanged() {
         .collect();
     assert!(
         changed.is_empty() && actual.lines().count() == recorded.lines().count(),
-        "these runtime.c definitions changed since chimi-runtime heap/layout.rs last mirrored them: \
+        "these runtime C definitions changed since chimi-runtime heap/layout.rs last mirrored them: \
          {changed:?}. Update the mirror, then rerun with CHIMI_LAYOUT_BLESS=1"
     );
 }

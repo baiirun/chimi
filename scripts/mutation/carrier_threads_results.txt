@@ -67,3 +67,5 @@ KILLED       carrier 1 aliases carrier 0 [runtime_state -- the_runtime_state_hol
 # Rerun after the scheduler request and carrier binding moved to Rust (CHI-305 step 6, third PR):
 BASELINE ok  [runtime_state -- the_runtime_state_holds_across_carrier_threads] (60s)
 KILLED       a carrier thread does not bind its carrier [runtime_state -- the_runtime_state_holds_across_carrier_threads] (60s)
+# CHI-305 step 6 PR 5: retargeted to runtime_harness.h
+KILLED       the sum skips carrier 0 [runtime_state -- the_runtime_state_holds_across_carrier_threads] (1s)

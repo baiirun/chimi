@@ -1,7 +1,7 @@
 /* The C timestamp code that runtime.c used before it moved to Rust
    (runtime/chimi-runtime/src/timestamp.rs, CHI-305), kept as the oracle for
    differential fuzzing: the timestamp target checks that both print and parse
-   every input the same way. It is included after runtime.c; the code is the
+   every input the same way. It is included after runtime_harness.h; the code is the
    shipped code with its names prefixed. */
 
 static int64_t reference_days_from_civil(int64_t year, int64_t month, int64_t day) {

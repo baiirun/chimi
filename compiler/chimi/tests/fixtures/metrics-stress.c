@@ -7,7 +7,7 @@
    count or a crash in the map rather than a race report.
 
    usage: metrics-stress     prints "ok" */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 /* The metrics document Rust builds, and its release (text_abi.rs). */
 typedef struct { const char *bytes; size_t length; void *owned; } ChimiOwnedText;

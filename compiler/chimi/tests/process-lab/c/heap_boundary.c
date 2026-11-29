@@ -11,7 +11,7 @@
    request it is handed and accepts it, so a check can see whether a request ever
    reached the scheduler. */
 #define CHIMI_HARNESS_FIBER_REQUEST 1
-#include "runtime.c"
+#include "runtime_harness.h"
 
 static uint32_t scheduler_requests[64];
 static size_t scheduler_request_count;

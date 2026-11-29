@@ -8,7 +8,7 @@ Results: scripts/mutation/layout_results.txt.
 """
 
 CRATE = "compiler/chimi"
-R = "runtime/native/runtime.c"
+R = "runtime/native/runtime_harness.h"
 LAYOUT = "../../runtime/chimi-runtime/src/heap/layout.rs"
 TESTS = ["runtime_layout"]
 
