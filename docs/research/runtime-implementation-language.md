@@ -363,6 +363,11 @@ Each step is one or more PRs. The size and speed gates hold for every step.
    stays C, in a file of its own: stable `no_std` Rust has no
    `#[thread_local]`, and every allocation reads it; it can move once that
    is stable.
+   Second PR: the scheduler's fallbacks for a program without it (all of
+   the fiber ABI but `chimi_fiber_request`) are Rust, in
+   `chimi-runtime-standalone`. `chimi_fiber_request` stays a weak C
+   definition, since white-box harnesses answer requests themselves and
+   stable Rust cannot make a definition weak.
 
 Gates for every step: the stripped size of a program without concurrency
 (345 KB today) grows by at most 50 KB over the step-1 baseline; `loop-bind`,

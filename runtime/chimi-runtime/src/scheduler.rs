@@ -15,8 +15,8 @@ unsafe extern "C" {
     /// and `status` share their offsets.
     fn chimi_runtime_scheduler_request_v1(request: *mut c_void) -> u32;
     /// Whether the running task's cancellation ends it, rather than a
-    /// scope inside it; `runtime.c` defines a weak stand-in returning 1
-    /// for a program linked without the scheduler.
+    /// scope inside it; chimi-runtime-standalone defines a stand-in
+    /// returning 1 for a program linked without the scheduler.
     fn chimi_fiber_cancel_is_terminal() -> u32;
 }
 

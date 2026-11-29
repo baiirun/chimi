@@ -17,8 +17,8 @@ use crate::text_abi::{ChimiOwnedText, owned_text, utf8};
 
 unsafe extern "C" {
     /// The running fiber's clock, in nanoseconds since the run began
-    /// (`runtime.c` defines a weak stand-in for programs without the
-    /// scheduler).
+    /// (chimi-runtime-standalone defines a stand-in for programs without
+    /// the scheduler).
     fn chimi_fiber_now() -> i64;
 }
 

@@ -9,6 +9,73 @@
 
 extern crate chimi_runtime;
 
+/// The scheduler's half of the fiber ABI (chimi_fiber.h) for a program
+/// linked without it. A program that links the scheduler links
+/// `chimi-fiber`'s archive instead of this one, which defines the real
+/// ones, so each is defined once. Nothing starts a task here, so each
+/// answers as a run with no tasks would: no task records or memberships,
+/// no scope polls or pending cancels, a cancel always ends the run, and the
+/// scheduler clock reads 0. The counts, the clock and the cancel answer are
+/// read on paths that do not check for the scheduler (the memory report,
+/// telemetry, cancel handling); the rest sit behind a scheduler check.
+/// `chimi_fiber_request` stays a weak definition in C, since a white-box
+/// harness that links this archive answers requests itself and stable Rust
+/// cannot make a definition weak.
+#[cfg(not(test))]
+mod fallbacks {
+    use chimi_runtime::heap::layout::{FiberResult, SchedulerOutcome};
+    use core::ffi::{c_char, c_void};
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_scheduler_run(_config: *const c_void) -> SchedulerOutcome {
+        SchedulerOutcome { state: FiberResult::DEFECTED, value: 0, origin: 0, defect_code: 0 }
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_scheduler_live_memberships() -> usize {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_scheduler_peak_task_records() -> usize {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_cancel_is_terminal() -> u32 {
+        1
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_scope_cancel_pending() -> u32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_scope_polls() -> u32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_current_incarnation() -> u64 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_report_defect(_message: *const c_char) {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_handle_retain(_key: u64) {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_handle_drop(_key: u64) {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_now() -> i64 {
+        0
+    }
+}
+
 #[cfg(not(test))]
 mod shell {
     use core::alloc::{GlobalAlloc, Layout};

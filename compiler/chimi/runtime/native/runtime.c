@@ -53,8 +53,8 @@
 #endif
 
 // Ordinary binaries keep the native runtime but intentionally omit the fiber
-// archive. Concurrency builds force-load the archive, whose strong definitions
-// replace these unreachable fallbacks. A white-box harness that includes this
+// archive. Concurrency builds force-load the archive, whose strong definition
+// replaces this unreachable fallback. A white-box harness that includes this
 // file and answers requests itself defines CHIMI_HARNESS_FIBER_REQUEST.
 #ifndef CHIMI_HARNESS_FIBER_REQUEST
 __attribute__((weak)) ChimiFiberCommand chimi_fiber_request(
@@ -65,25 +65,9 @@ __attribute__((weak)) ChimiFiberCommand chimi_fiber_request(
 }
 #endif
 
-__attribute__((weak)) ChimiSchedulerOutcome chimi_scheduler_run(
-  const ChimiSchedulerConfig *config) {
-  (void)config;
-  return (ChimiSchedulerOutcome){.state = CHIMI_FIBER_DEFECTED};
-}
-
-__attribute__((weak)) size_t chimi_scheduler_live_memberships(void) { return 0; }
-__attribute__((weak)) size_t chimi_scheduler_peak_task_records(void) { return 0; }
-/* Without the fiber archive nothing is ever cancelled and no scope fires. */
-__attribute__((weak)) uint32_t chimi_fiber_cancel_is_terminal(void) { return 1; }
-__attribute__((weak)) uint32_t chimi_fiber_scope_cancel_pending(void) { return 0; }
-__attribute__((weak)) uint32_t chimi_fiber_scope_polls(void) { return 0; }
-__attribute__((weak)) uint64_t chimi_fiber_current_incarnation(void) { return 0; }
-__attribute__((weak)) void chimi_fiber_report_defect(const char *message) { (void)message; }
-/* Without the fiber archive no channel or task value exists to count. */
-__attribute__((weak)) void chimi_fiber_handle_retain(uint64_t key) { (void)key; }
-__attribute__((weak)) void chimi_fiber_handle_drop(uint64_t key) { (void)key; }
-/* Without the fiber archive no time passes. */
-__attribute__((weak)) int64_t chimi_fiber_now(void) { return 0; }
+/* The rest of the scheduler's half for a program without it is Rust's
+   (chimi-runtime-standalone, the archive such a program links instead of the
+   fiber archive). */
 /* Program data from a build defines the trace's module list; C fixtures that
    write their own program data need not. */
 __attribute__((weak)) const char *CHIMI_TRACE_MODULES = "";

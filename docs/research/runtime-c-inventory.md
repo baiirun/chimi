@@ -8,7 +8,7 @@ Categories: H = heap/allocator, C = collector, V = value representation and buil
 
 | Lines | # | Subsystem | Cat |
 |---|---:|---|---|
-| 1–137 | 137 | Includes, weak `chimi_fiber_*` fallbacks (61–90), `ValueKind`/`CallableKind`/`ControlKind` enums | O/V |
+| 1–137 | 137 | Includes, weak `chimi_fiber_request` fallback (the other `chimi_fiber_*` fallbacks moved to chimi-runtime-standalone in CHI-305 step 6), `ValueKind`/`CallableKind`/`ControlKind` enums | O/V |
 | 138–273 | 136 | `ChimiValue` (191), list/map nodes, `ChimiCallable`, environment, control, task context, `AllocationKind` | V |
 | 274–373 | 100 | `struct ChimiRuntime` (flags, trace files, signal injection) | P |
 | 374–541 | 168 | Heap model comment, `AllocationHeader`/`YoungChunk`/`Area`/`Scope`/`RuntimeHeap`, `main_heap`, `static_area`, epochs, profile rows, `runtime_exit` | H |
