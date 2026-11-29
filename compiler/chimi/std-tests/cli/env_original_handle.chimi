@@ -1,0 +1,12 @@
+import std/cli as Cli
+import std/map as Map
+import std/option as Option.{Some}
+import std/test as Test
+
+const count = Cli.option("count", "n", "How many times", Cli.int)
+const tool = Cli.command("tool", "A tool", [Cli.arg(Cli.env(count, "TOOL_COUNT"))])
+
+test "the handle Cli.env wrapped reads the same option" {
+  let parsed = Cli.parse_with_environment(tool, [], Map.from([("TOOL_COUNT", "3")]))
+  Test.assert_equal(Cli.get(parsed, count), Some(3))
+}

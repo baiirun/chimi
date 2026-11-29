@@ -1,0 +1,9 @@
+import std/cli as Cli
+import std/test as Test
+
+test "a positional argument cannot take a variable" {
+  let message = Test.capture_defect(fn() {
+    Cli.env(Cli.argument("name", "Who", Cli.text), "NAME")
+  })
+  Test.assert_equal(message, "Cli.env: <name> is not an option")
+}
