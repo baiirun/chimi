@@ -101,12 +101,11 @@ fn runtime_globals_are_the_carrier_or_listed_shared_state() {
     for process_kernel in [false, true] {
         let symbols = writable_symbols(process_kernel);
         // An nm format this test cannot read would otherwise pass vacuously.
-        for expected in ["carrier_this_thread"] {
-            assert!(
-                symbols.iter().any(|symbol| symbol.trim_start_matches('_') == expected),
-                "{expected} missing from {symbols:?}"
-            );
-        }
+        let expected = "carrier_this_thread";
+        assert!(
+            symbols.iter().any(|symbol| symbol.trim_start_matches('_') == expected),
+            "{expected} missing from {symbols:?}"
+        );
         let unlisted: Vec<String> = symbols
             .into_iter()
             .filter(|symbol| !allowed(symbol))
