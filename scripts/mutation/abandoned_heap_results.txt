@@ -1,0 +1,15 @@
+# mutation run at 93f07d8a5db5a3c9bec99392e32ea31f36c02f9a
+# abandoned_heap_mutations.py: 10 mutants against compiler/chimi
+BASELINE ok  [bindings -- an_abandoned_forced_body] (173s)
+BASELINE ok  [cli -- native_per_owner_heaps] (15s)
+KILLED       the run gives the scheduler no hook [bindings -- an_abandoned_forced_body] (70s)
+KILLED       the scheduler drops the host's hook [bindings -- an_abandoned_forced_body] (76s)
+KILLED       the hook frees nothing [bindings -- an_abandoned_forced_body] (86s)
+KILLED       a region's young chunks are kept [bindings -- an_abandoned_forced_body] (75s)
+KILLED       a region's chunk counts are not flushed [cli -- native_per_owner_heaps] (76s)
+KILLED       a region's young list is kept [cli -- native_per_owner_heaps] (67s)
+KILLED       a region's survivors are kept [cli -- native_per_owner_heaps] (66s)
+KILLED       a region's adopted fragments are kept [cli -- native_per_owner_heaps] (65s)
+KILLED       only the innermost region is closed [cli -- native_per_owner_heaps] (66s)
+KILLED       the heap itself is kept [cli -- native_per_owner_heaps] (66s)
+# result: every mutant killed
