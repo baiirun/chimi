@@ -664,7 +664,7 @@ pub(crate) fn runner_supply(interface: StandardType) -> Option<RunnerSupply> {
     match interface {
         StandardType::Console => supply(None, TestSupply::CapturedConsole),
         StandardType::FileSystem => supply(None, TestSupply::Using),
-        StandardType::Clock => supply(Some("clock"), TestSupply::VirtualClock),
+        StandardType::Clock => supply(Some(crate::standard::CLOCK_NEED), TestSupply::VirtualClock),
         StandardType::Random => supply(Some("random"), TestSupply::SeededRandom),
         _ => RUNNER_PROVIDERS
             .iter()

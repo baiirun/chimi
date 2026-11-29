@@ -719,8 +719,10 @@ fn the_pipeline_and_call_forms_are_the_same_timeout() {
 
 // ----- Providers ------------------------------------------------------------
 
-// A user `Clock` reaches the time functions through `using`. Rejects time
-// functions that bypass the bound provider for the execution clock.
+// A user `Clock` reaches the time functions through `using`; its
+// `sleep_until` parks a second past what it is asked, so a `Clock.sleep` that
+// parks on the execution clock instead is seen. Rejects time functions that
+// bypass the bound provider for the execution clock.
 #[test]
 fn a_user_clock_provider_serves_the_time_functions() {
     let result = run_virtual(
@@ -739,7 +741,7 @@ fn a_user_clock_provider_serves_the_time_functions() {
             "    now: fn() -> Instant { Clock.add(base.now(), shift) },\n",
             "    timestamp: fn() -> Timestamp { base.timestamp() },\n",
             "    sleep_until: fn(at: Instant) -> Void {\n",
-            "      base.sleep_until(Clock.add(at, Duration.negate(shift)))\n",
+            "      base.sleep_until(Clock.add(Clock.add(at, Duration.negate(shift)), Duration.seconds(1)))\n",
             "    },\n",
             "  }\n",
             "  let ahead = read using { clock: shifted }\n",
@@ -750,8 +752,8 @@ fn a_user_clock_provider_serves_the_time_functions() {
         ),
         "boundaries",
     );
-    assert_eq!(result.outcome, success("36002"));
-    assert_eq!(clock_advances(&result.telemetry), [2_000_000_000]);
+    assert_eq!(result.outcome, success("36003"));
+    assert_eq!(clock_advances(&result.telemetry), [3_000_000_000]);
 }
 
 // ----- Tracing --------------------------------------------------------------
@@ -948,6 +950,7 @@ fn the_interpreter_reports_the_clock_operations_as_native_only() {
     let scratch = scratch_directory("interpreter");
     for (name, call) in [
         ("Clock.now", "Clock.now()\n  1"),
+        ("Clock.sleep", "Clock.sleep(Duration.seconds(1))\n  1"),
         (
             "Task.timeout",
             "case (fn() -> Int { 1 }) |> Task.timeout(Duration.seconds(1)) {\n    \

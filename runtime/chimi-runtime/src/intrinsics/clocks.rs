@@ -135,6 +135,15 @@ pub(crate) unsafe fn execution_clock_value() -> *mut Value {
 /// # Safety
 /// Runs on a fiber of a scheduled program.
 pub(crate) unsafe fn execution_now(node: i64) -> Result<i64, *mut Control> {
+    // SAFETY: the caller's contract.
+    unsafe { execution_now_or(node, c"Clock scheduler request failed") }
+}
+
+/// [`execution_now`], defecting with `failed` when the scheduler refuses.
+///
+/// # Safety
+/// Runs on a fiber of a scheduled program.
+unsafe fn execution_now_or(node: i64, failed: &'static CStr) -> Result<i64, *mut Control> {
     let mut request = SchedulerRequest::of(Scheduler::REQUEST_TIMER_NOW);
     // SAFETY: the caller's contract.
     unsafe {
@@ -142,7 +151,7 @@ pub(crate) unsafe fn execution_now(node: i64) -> Result<i64, *mut Control> {
             return Err(cancelled());
         }
         if request.status != Scheduler::RESPONSE_OK {
-            return Err(defect(c"Clock scheduler request failed", node));
+            return Err(defect(failed, node));
         }
     }
     Ok(request.value)
@@ -463,9 +472,10 @@ unsafe fn starting_at(call: ClockCall, clock: *mut Value, start: i64) -> *mut Co
     }
 }
 
-/// `Clock.sleep(d)` is `sleep_until(now + d)`. Reading now checks
-/// cancellation; a deadline at or before now then returns without parking
-/// (time-and-outcomes.md, "The Clock capability").
+/// `Clock.sleep(d)` is `sleep_until(now + d)`, on the bound provider's
+/// methods or else on the execution clock without building its record.
+/// Reading now checks cancellation; a deadline at or before now then returns
+/// without parking (time-and-outcomes.md, "The Clock capability").
 ///
 /// # Safety
 /// As for [`clock_operation`].
@@ -473,8 +483,8 @@ unsafe fn sleep(call: ClockCall, nanoseconds: i64) -> *mut Control {
     // SAFETY: the caller's contract; the slot is the program's.
     unsafe {
         let node = call.node();
-        if !(*(*call.environment).requirements.add(CHIMI_CLOCK_REQUIREMENT_SLOT as usize)).is_null() {
-            // A bound provider: `sleep_until(add(now(), d))` through its methods.
+        let bound = !(*(*call.environment).requirements.add(CHIMI_CLOCK_REQUIREMENT_SLOT as usize)).is_null();
+        let now = if bound {
             let read = clock_method(call, c"now", &mut []);
             if (*read).kind != ControlKind::SUCCESS {
                 return read;
@@ -482,21 +492,20 @@ unsafe fn sleep(call: ClockCall, nanoseconds: i64) -> *mut Control {
             if (*(*read).value).kind != ValueKind::INSTANT {
                 return shape_defect(call.call_node);
             }
-            let Some(until) = (*(*read).value).payload.integer.checked_add(nanoseconds) else {
-                return overflow_defect(b"`Clock.sleep(", nanoseconds, node);
-            };
-            return clock_method(call, c"sleep_until", &mut [instant(until)]);
-        }
-        let mut now = SchedulerRequest::of(Scheduler::REQUEST_TIMER_NOW);
-        if scheduler::request(&mut now) {
-            return cancelled();
-        }
-        if now.status != Scheduler::RESPONSE_OK {
-            return defect(c"Clock.sleep scheduler request failed", node);
-        }
-        let Some(deadline) = now.value.checked_add(nanoseconds) else {
+            (*(*read).value).payload.integer
+        } else {
+            match execution_now_or(node, c"Clock.sleep scheduler request failed") {
+                Ok(now) => now,
+                Err(stopped) => return stopped,
+            }
+        };
+        let Some(until) = now.checked_add(nanoseconds) else {
             return overflow_defect(b"`Clock.sleep(", nanoseconds, node);
         };
-        execution_sleep_until(deadline, c"Clock.sleep scheduler request failed", node)
+        if bound {
+            clock_method(call, c"sleep_until", &mut [instant(until)])
+        } else {
+            execution_sleep_until(until, c"Clock.sleep scheduler request failed", node)
+        }
     }
 }

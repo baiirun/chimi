@@ -169,7 +169,7 @@ impl ProjectTypeChecker {
         self.intern_needs_row(NeedsRow {
             entries: vec![Need {
                 requirement,
-                lexical_name: "clock".to_owned(),
+                lexical_name: crate::standard::CLOCK_NEED.to_owned(),
                 interface: clock,
                 explained: false,
             }],

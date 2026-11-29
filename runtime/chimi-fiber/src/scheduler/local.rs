@@ -373,11 +373,8 @@ mod tests {
             id: ScopeId::from_raw(1),
             kind: ScopeKind::Timeout,
             entered_at: 0,
-            timer: None,
             deadline: super::super::clock::Instant::from_nanos(0),
-            fired: false,
-            draining: false,
-            delivered: false,
+            state: super::super::scope::ScopeState::Armed { timer: None },
         }
     }
 

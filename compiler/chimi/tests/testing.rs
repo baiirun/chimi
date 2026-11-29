@@ -575,6 +575,46 @@ fn capture_defect_cancels_the_tasks_its_operation_started() {
     );
 }
 
+/// Native only, as tasks are: leaving the capture waits for the cancelled
+/// child's release, so it returns 3 virtual seconds after the crash at 1 s.
+/// Rejects a capture that returns while the operation's tasks still release.
+#[test]
+fn capture_defect_waits_for_its_tasks_to_release() {
+    let source = format!(
+        "import std/resource as Resource\n{CAPTURES}{}",
+        concat!(
+            "\n",
+            "fn start_then_crash() -> Int needs { clock: Clock } {\n",
+            "  let child = Task.start(fn() -> Int {\n",
+            "    Resource.scoped(\n",
+            "      fn() { 1 },\n",
+            "      fn(_held) { Clock.sleep(Duration.seconds(3)) },\n",
+            "      fn(held) {\n",
+            "        Clock.sleep(Duration.seconds(10))\n",
+            "        held\n",
+            "      },\n",
+            "    )\n",
+            "  })\n",
+            "  Clock.sleep(Duration.seconds(1))\n",
+            "  Debug.crash(\"crashed with a child holding a resource\")\n",
+            "}\n",
+            "\n",
+            "test \"waits for the release\" {\n",
+            "  let start = Clock.now()\n",
+            "  Test.capture_defect(fn() { start_then_crash() })\n",
+            "  |> Test.assert_equal(\"crashed with a child holding a resource\")\n",
+            "  Test.assert_equal(Clock.since(start), Duration.seconds(4))\n",
+            "}\n",
+        )
+    );
+    let run = chimi_test("capture-release", &source, &["--filter=release", "--show-output"]);
+    assert_eq!(run.status, Some(0), "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.stdout,
+        "test main \"waits for the release\" ... ok\n\n1 passed, 0 failed\n"
+    );
+}
+
 /// The helper's call is the last assertion node of the program, which a
 /// lookup of the native table must still find.
 #[test]
