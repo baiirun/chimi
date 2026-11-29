@@ -194,7 +194,7 @@ fn run_both(name: &str, source: &str) -> String {
     assert_inspection_survives_every_offset(source);
     std::fs::remove_dir_all(scratch).unwrap();
     interpreted
-        .strip_prefix("{\"schema\":\"chimi.runtime.v1\",")
+        .strip_prefix("{\"schema\":\"chimi.runtime.v2\",")
         .and_then(|rest| rest.strip_suffix('}'))
         .unwrap_or_else(|| panic!("unexpected outcome line: {interpreted}"))
         .to_owned()
@@ -3846,7 +3846,7 @@ fn run_both_project(name: &str, modules: &[(&str, &str)]) -> String {
     assert_eq!(interpreted, native, "execution paths disagree for {name}");
     std::fs::remove_dir_all(scratch).unwrap();
     interpreted
-        .strip_prefix("{\"schema\":\"chimi.runtime.v1\",")
+        .strip_prefix("{\"schema\":\"chimi.runtime.v2\",")
         .and_then(|rest| rest.strip_suffix('}'))
         .unwrap_or_else(|| panic!("unexpected outcome line: {interpreted}"))
         .to_owned()
@@ -9794,7 +9794,7 @@ fn run_both_paths(name: &str, source: &str) -> String {
     assert_formatter_round_trips(source);
     std::fs::remove_dir_all(scratch).unwrap();
     interpreted
-        .strip_prefix("{\"schema\":\"chimi.runtime.v1\",")
+        .strip_prefix("{\"schema\":\"chimi.runtime.v2\",")
         .and_then(|rest| rest.strip_suffix('}'))
         .unwrap_or_else(|| panic!("unexpected outcome line: {interpreted}"))
         .to_owned()
@@ -10836,7 +10836,7 @@ fn a_process_body_closure_may_bind_values_that_are_not_shareable() {
     .unwrap();
     let outcome = native_outcome(&scratch, &path);
     std::fs::remove_dir_all(scratch).unwrap();
-    assert_eq!(outcome, "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":7}");
+    assert_eq!(outcome, "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":7}");
 }
 
 // Rejects a formatter that drops or rewrites the declaration, and a parser that

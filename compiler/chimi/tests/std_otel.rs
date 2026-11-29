@@ -73,7 +73,7 @@ impl Drop for Scratch {
 fn text_outcome(lines: &str) -> String {
     let line = lines
         .lines()
-        .find(|line| line.starts_with(r#"{"schema":"chimi.runtime.v1","outcome":"success""#))
+        .find(|line| line.starts_with(r#"{"schema":"chimi.runtime.v2","outcome":"success""#))
         .unwrap_or_else(|| panic!("no success outcome in {lines}"));
     let value = line
         .split_once("\"value\":")
@@ -198,7 +198,7 @@ fn a_document_that_is_not_metrics_fails_with_the_reason() {
         ("[]", "not a JSON object"),
         ("{", "not a JSON document"),
         (
-            r#"{"schema":"chimi.runtime.v1"}"#,
+            r#"{"schema":"chimi.runtime.v2"}"#,
             "not a chimi.metrics.v1 document",
         ),
         (

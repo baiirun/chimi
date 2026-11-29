@@ -1,4 +1,4 @@
-//! `chimi trace show`: a post-mortem reading of one run's `chimi.runtime.v1`
+//! `chimi trace show`: a post-mortem reading of one run's `chimi.runtime.v2`
 //! telemetry, and its outcome record when it is there, as text.
 //!
 //! The report answers "what went wrong": the outcome, the path of operations
@@ -10,7 +10,7 @@ use crate::json::{JsonData, decode_json};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
-pub(crate) const SCHEMA: &str = "chimi.runtime.v1";
+pub(crate) const SCHEMA: &str = "chimi.runtime.v2";
 
 /// A place a trace names: the file id the run used, the module that file id
 /// stands for, and a byte offset.
@@ -257,7 +257,7 @@ impl Trace {
             };
             let record = Record(&fields);
             if record.text("schema") != Some(SCHEMA) {
-                return Err(error("not a chimi.runtime.v1 record"));
+                return Err(error("not a chimi.runtime.v2 record"));
             }
             if let Some(outcome) = record.text("outcome") {
                 let outcome = describe_outcome(outcome, &record);

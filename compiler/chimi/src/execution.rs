@@ -347,7 +347,7 @@ impl ExecutionReport {
             write!(
                 output,
                 concat!(
-                    "{{\"schema\":\"chimi.runtime.v1\",",
+                    "{{\"schema\":\"chimi.runtime.v2\",",
                     "\"event\":\"{}\",\"sequence\":{},\"computation\":"
                 ),
                 event.kind.name(),
@@ -407,20 +407,20 @@ impl ExecutionReport {
         match &self.outcome {
             ExecutionOutcome::Success(value) => {
                 output.push_str(
-                    "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":",
+                    "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":",
                 );
                 write_json_value(&mut output, value);
             }
             ExecutionOutcome::ExpectedFailure(error) => {
                 output.push_str(concat!(
-                    "{\"schema\":\"chimi.runtime.v1\",",
+                    "{\"schema\":\"chimi.runtime.v2\",",
                     "\"outcome\":\"expected_failure\",\"error\":"
                 ));
                 write_json_value(&mut output, error);
             }
             ExecutionOutcome::Defect(defect) => {
                 output.push_str(
-                    "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"defect\",\"message\":",
+                    "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"defect\",\"message\":",
                 );
                 write_json_string(&mut output, &defect.message);
                 write!(
@@ -433,7 +433,7 @@ impl ExecutionReport {
             }
             ExecutionOutcome::Cancellation(cancellation) => {
                 output.push_str(concat!(
-                    "{\"schema\":\"chimi.runtime.v1\",",
+                    "{\"schema\":\"chimi.runtime.v2\",",
                     "\"outcome\":\"cancellation\",\"reason\":"
                 ));
                 write_json_string(&mut output, &cancellation.reason);

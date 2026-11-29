@@ -202,7 +202,7 @@ fn refused_in_simulation(process: &Output) {
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 /// The same program on one, two, four and eight carriers gives the same

@@ -86,7 +86,7 @@ fn json_u64_field(document: &str, name: &str) -> u64 {
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 #[test]

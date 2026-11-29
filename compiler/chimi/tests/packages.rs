@@ -55,7 +55,7 @@ fn a_program_runs_across_path_dependencies() {
     // 40 + 3 through money, rounded down to even through rounding.
     assert!(
         text(&output.stdout)
-            .ends_with("{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n"),
+            .ends_with("{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n"),
         "{}",
         text(&output.stdout)
     );
@@ -324,7 +324,7 @@ fn git_dependency_scratch(name: &str, value: i64) -> Scratch {
 fn runs_to(output: &Output, value: i64) -> bool {
     output.status.success()
         && text(&output.stdout).ends_with(&format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n"
+            "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n"
         ))
 }
 

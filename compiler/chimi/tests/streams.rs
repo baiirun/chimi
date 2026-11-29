@@ -80,7 +80,7 @@ fn run_virtual(name: &str, body: &str) -> String {
 
 fn rendered(value: &str) -> String {
     format!(
-        "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":\"{}\"}}\n",
+        "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":\"{}\"}}\n",
         value.replace('\\', "\\\\").replace('"', "\\\"")
     )
 }

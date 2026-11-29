@@ -586,7 +586,7 @@ tests in one OS process is allowed when that guarantee holds.
 ### Traces
 
 `--trace=boundaries` or `--trace=full` records each test's execution as the
-`chimi.runtime.v1` telemetry that `chimi run` and a native runner write,
+`chimi.runtime.v2` telemetry that `chimi run` and a native runner write,
 under the same names for the two levels.
 
 - Each test writes one JSON Lines file,

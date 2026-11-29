@@ -1,4 +1,4 @@
-//! `chimi trace export --otlp`: one run's `chimi.runtime.v1` telemetry as an
+//! `chimi trace export --otlp`: one run's `chimi.runtime.v2` telemetry as an
 //! OpenTelemetry trace, in the OTLP/JSON encoding of `TracesData`, so a
 //! collector or tracing backend can show it.
 //!
@@ -82,7 +82,7 @@ fn read(text: &str) -> Result<Vec<Execution>, TraceError> {
         };
         let record = Record(&fields);
         if record.text("schema") != Some(SCHEMA) {
-            return Err(error("not a chimi.runtime.v1 record".to_owned()));
+            return Err(error("not a chimi.runtime.v2 record".to_owned()));
         }
         let Some(event) = record.text("event") else {
             if record.text("outcome").is_some() {

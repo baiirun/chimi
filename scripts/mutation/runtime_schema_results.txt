@@ -1,0 +1,12 @@
+# mutation run at c5c3d22f9d083d183b98e3091d07829a778d5ecc
+# runtime_schema_mutations.py: 5 mutants against compiler/chimi
+BASELINE ok  [std_modules -- standard_] (249s)
+BASELINE ok  [trace_show] (3s)
+BASELINE ok  [trace_show trace_export] (3s)
+BASELINE ok  [lib -- transcript] (77s)
+KILLED       the native outcome says v1 [std_modules -- standard_] (81s)
+KILLED       native telemetry says v1 [trace_show] (66s)
+KILLED       the interpreter's success outcome says v1 [std_modules -- standard_] (85s)
+KILLED       trace readers accept v1 [trace_show trace_export] (24s)
+KILLED       the process lab expects v1 [lib -- transcript] (17s)
+# result: every mutant killed

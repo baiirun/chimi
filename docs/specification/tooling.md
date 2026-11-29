@@ -258,7 +258,7 @@ chimi trace show [--all] - ...                 the trace on standard input
 
 Rules:
 
-- The trace is `chimi.runtime.v1` JSON Lines: a run's telemetry, optionally
+- The trace is `chimi.runtime.v2` JSON Lines: a run's telemetry, optionally
   followed by its outcome record (`cat telemetry.jsonl outcome.jsonl`), or a
   `chimi test --trace` file. Any other record, or a line that is not a JSON
   object, MUST fail naming its line, and print nothing.
@@ -353,7 +353,7 @@ The document goes to standard output. A collector takes it with
 Rules:
 
 - The input is read as for `chimi trace show`. Any record that is not
-  `chimi.runtime.v1`, or a line that is not a JSON object, MUST fail naming
+  `chimi.runtime.v2`, or a line that is not a JSON object, MUST fail naming
   its line and print nothing. A semantic event without `time_ns`, or a
   `computation_started` without `start_unix_ns`, MUST fail the same way.
   Traces written before event times (runtime-output-channels.md, "Event
