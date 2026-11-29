@@ -27,6 +27,7 @@ fn usage_error(arguments: List<Text>, pairs: List<(Text, Text)>) -> (CliError, T
     _ -> Test.fail("expected a usage failure")
   }
 }
+
 const verbose = Cli.env(Cli.flag("verbose", "v", "Say more"), "TOOL_VERBOSE")
 const add = Cli.subcommand(Cli.command("add", "Add an item", [Cli.arg(verbose)]))
 const tool = Cli.command("tool", "Keep a list", [Cli.arg(add)])

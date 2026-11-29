@@ -78,6 +78,6 @@ MUTATIONS = [
         ('    "  for word in \\"\\${words[@]}\\"; do",\n    "    [[ \\"$word\\" == \\"$cur\\"* ]] && COMPREPLY+=(\\"$word\\")",\n    "  done",\n',
          '    "  COMPREPLY=($(compgen -W \\"\\${words[*]}\\" -- \\"$cur\\"))",\n')], QUOTING),
     parsing("get refuses the handle Cli.env wrapped", [
-        ("    and (left.name, left.short, left.help, left.value) == (right.name, right.short, right.help, right.value)",
-         "    and (left.name, left.short, left.help, left.value, left.env) == (right.name, right.short, right.help, right.value, right.env)")]),
+        ("  and (left.name, left.short, left.help, left.value) == (right.name, right.short, right.help, right.value)",
+         "  and (left.name, left.short, left.help, left.value, left.env) == (right.name, right.short, right.help, right.value, right.env)")]),
 ]
