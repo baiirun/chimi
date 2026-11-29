@@ -1,7 +1,7 @@
 //! Differential fuzz of the native runtime's persistent List.
 //!
-//! Builds `tests/fixtures/native-list-fuzz.c`, which includes the real
-//! `runtime/native/runtime.c`, and runs random push, slice, rebuild, and
+//! Builds `tests/fixtures/native-list-fuzz.c`, which includes
+//! `runtime/native/runtime_harness.h` (and through it the real `runtime.c`), and runs random push, slice, rebuild, and
 //! collect operations over many live versions against a model. The default
 //! seed and operation count keep the test near ten seconds in debug builds.
 //! Run longer or with another seed:

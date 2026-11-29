@@ -375,6 +375,12 @@ Each step is one or more PRs. The size and speed gates hold for every step.
    Fourth PR: one C runtime archive. A program's data names the process
    kernel (`CHIMI_PROCESS_KERNEL_TABLE`) only in a process program, in
    place of a second runtime build with `-DCHIMI_PROCESS_KERNEL=1`.
+   Fifth PR: `runtime.c` keeps only what has to be C, about 280 lines, and
+   says why at its top: whether it was built with AddressSanitizer, the two
+   thread-locals (the carrier and the heap check's stack; stable `no_std`
+   Rust has no `#[thread_local]`), the weak fallbacks, and `chimi_rt_main`.
+   The types, layout checks and wrappers that only the C test harnesses use
+   moved to `runtime_harness.h`, which the harnesses include.
 
 Gates for every step: the stripped size of a program without concurrency
 (345 KB today) grows by at most 50 KB over the step-1 baseline; `loop-bind`,

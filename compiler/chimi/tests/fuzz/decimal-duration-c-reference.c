@@ -2,7 +2,7 @@
    (runtime/chimi-runtime/src/decimal.rs and duration.rs, CHI-307), kept as the
    oracle for differential fuzzing: the decimal and duration targets check that
    both give the same values, texts, orders and parse results. It is included
-   after runtime.c and uses its constants; the code is the shipped code with
+   after runtime_harness.h and uses its constants; the code is the shipped code with
    its names prefixed. */
 
 #define REFERENCE_DECIMAL_MAX_SCALE 38u

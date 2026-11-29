@@ -1,4 +1,4 @@
-//! `#[repr(C)]` mirrors of `runtime.c`'s heap and value structs (CHI-305
+//! `#[repr(C)]` mirrors of `runtime_harness.h`'s heap and value structs (CHI-305
 //! step 5, phase 0), so the Rust allocator and collector of the later phases
 //! read and write the same memory as the C that is still there.
 //!
@@ -6,7 +6,7 @@
 //! enum constant, each struct's size (and the alignment of those whose
 //! alignment matters), and each field's offset, size and, for a scalar,
 //! its class (signed or unsigned integer, `bool`, floating point).
-//! `runtime.c` carries the same numbers as `_Static_assert`s in a generated
+//! `runtime_harness.h` carries the same numbers as `_Static_assert`s in a generated
 //! block ([`c_asserts`]), and the compiler's `runtime_layout` test fails when
 //! that block differs from this table, so a Rust change shows up in the test
 //! and a C change that moves a listed number fails the C compile.
@@ -541,7 +541,7 @@ pub struct SupervisorPolicy {
     pub restart_within: i64,
 }
 
-/// `ProcessSpecContext` (runtime.c): a spec's context, which every
+/// `ProcessSpecContext` (runtime_harness.h): a spec's context, which every
 /// incarnation's entry (`chimi_runtime_process_entry_v1`) reads. The
 /// scheduler frees it through `chimi_runtime_release_spec_context_v1`.
 #[repr(C)]
@@ -764,8 +764,8 @@ pub struct MessageCapabilities {
     pub count: usize,
 }
 
-/// `ChimiTaskContext` (runtime.c): what a started task's fiber entry reads
-/// when it first runs. `runtime.c`'s entry frees it.
+/// `ChimiTaskContext` (runtime_harness.h): what a started task's fiber entry reads
+/// when it first runs. `runtime_harness.h`'s entry frees it.
 #[repr(C)]
 pub struct TaskContext {
     pub runtime: *mut Runtime,
@@ -863,7 +863,7 @@ impl Scheduler {
 }
 
 /// The codes of the program's core tree (runtime.h) the evaluator reads, and
-/// the `HostFunction`s (runtime.c) a dependency method may name.
+/// the `HostFunction`s (runtime_harness.h) a dependency method may name.
 pub struct Core;
 
 impl Core {
@@ -2657,11 +2657,11 @@ pub const LAYOUT: &[Fact] = facts! {
     field("RuntimeFragment" RuntimeFragment, "roots", roots)
 };
 
-/// The opening and closing lines of the generated block in `runtime.c`.
+/// The opening and closing lines of the generated block in `runtime_harness.h`.
 pub const C_BEGIN: &str = "/* BEGIN generated layout asserts: chimi-runtime heap/layout.rs LAYOUT.";
 pub const C_END: &str = "/* END generated layout asserts. */";
 
-/// Writes the block `runtime.c` carries, `C_BEGIN` through `C_END`, one
+/// Writes the block `runtime_harness.h` carries, `C_BEGIN` through `C_END`, one
 /// `_Static_assert` per [`LAYOUT`] fact.
 pub fn c_asserts(out: &mut impl core::fmt::Write) -> core::fmt::Result {
     writeln!(out, "{C_BEGIN}")?;

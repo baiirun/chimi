@@ -1,0 +1,3012 @@
+/* The rest of the C view of the runtime, for the white-box C harnesses only
+   (the C files in tests/fixtures, tests/process-lab/c and tests/fuzz/runtime-fuzz.c):
+   the heap and value types the Rust runtime mirrors (chimi-runtime
+   heap/layout.rs) with the asserts that hold the two to the same layout, and
+   static wrappers over the Rust runtime's exports. No program compiles it; a
+   harness includes it, and it includes runtime.c, so the harness gets the
+   runtime's C too. CHI-305 step 6. */
+#ifndef CHIMI_RUNTIME_HARNESS_H
+#define CHIMI_RUNTIME_HARNESS_H
+
+#include "runtime.c"
+
+#include <inttypes.h>
+#include <float.h>
+#include <math.h>
+#include <stdarg.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
+#include <signal.h>
+#include <sys/wait.h>
+#include <dirent.h>
+#include <sys/socket.h>
+
+typedef enum { VALUE_VOID, VALUE_INTEGER, VALUE_FLOAT, VALUE_TEXT, VALUE_BOOLEAN, VALUE_LIST, VALUE_RECORD,
+               VALUE_CONSTRUCTED, VALUE_CALLABLE, VALUE_MAP, VALUE_JSON_NUMBER, VALUE_TASK,
+               VALUE_CHANNEL_SENDER, VALUE_CHANNEL_RECEIVER,
+               VALUE_CHANNEL_COMPLETION, VALUE_TUPLE, VALUE_RANGE,
+               /* A `Duration`: nanoseconds in `as.integer`. */
+               VALUE_DURATION,
+               /* A `std/clock.Instant`: nanoseconds since the execution's origin, and a
+                  `Timestamp`: nanoseconds since the Unix epoch; both in `as.integer`. */
+               VALUE_INSTANT, VALUE_TIMESTAMP,
+               /* A `Decimal`: plain data in `as.decimal`, copied as-is. */
+               VALUE_DECIMAL,
+               /* Process values (std/process, std/supervisor). Each is plain data that
+                  copies as-is: identities the scheduler resolves, never pointers. */
+               VALUE_PROCESS_ADDRESS, VALUE_PROCESS_INBOX, VALUE_SUPERVISOR_RUNNING,
+               VALUE_MANAGED_PROCESS, VALUE_MANAGED_SUPERVISOR,
+               /* A `Process.Monitor`: its id in `as.address.target`. */
+               VALUE_PROCESS_MONITOR,
+               /* A `std/set.Set` in `as.map`: each item is a key bound to Void. */
+               VALUE_SET,
+               /* A `std/bytes.Bytes` in `as.text`, which holds any bytes. */
+               VALUE_BYTES,
+               /* A `std/cause.Cause` in `as.record`: its slots, unnamed (intrinsics/causes.rs). */
+               VALUE_CAUSE,
+               /* A `std/test.Recorder`, `Script` or `Mailbox`: its log id in
+                  `as.address.target`. */
+               VALUE_TEST_RECORDER, VALUE_TEST_SCRIPT, VALUE_TEST_MAILBOX,
+               /* A binding `native type` (G20) in `as.handle`: plain data naming a
+                  slot of the runtime's handle table, never the resource itself. */
+               VALUE_NATIVE_HANDLE } ValueKind;
+/* A third address kind, beside CHIMI_ADDRESS_NAMED and CHIMI_ADDRESS_DIRECT, whose
+   target is a std/test Mailbox's id (intrinsics/test_log.rs). No process owns it,
+   so it never reaches the scheduler: Process.send delivers to the mailbox there. */
+enum { CHIMI_ADDRESS_TEST = 3 };
+/* CALL_CONSTRUCTOR is a constructor with fields named as a value; calling it constructs. */
+typedef enum { CALL_DECLARED, CALL_CLOSURE, CALL_DEPENDENCY, CALL_HOST, CALL_INTRINSIC,
+               CALL_CONSTRUCTOR } CallableKind;
+/* The HOST_CLOCK_* functions are the execution clock provider's methods. A shifted
+   timestamp is `Clock.starting_at`'s: its `inner` reads now, plus `shift`. */
+typedef enum { HOST_PROCESS_UTF8_LINES, HOST_WRITE_LINE, HOST_WRITE_ERROR,
+               /* `Random.next_int` of the runner's `random` provider. */
+               HOST_RANDOM_NEXT_INT,
+               HOST_CLOCK_NOW, HOST_CLOCK_TIMESTAMP, HOST_CLOCK_SLEEP_UNTIL,
+               HOST_CLOCK_SHIFTED_TIMESTAMP,
+               /* A Wait timer on a user Clock: its `inner` is the provider's
+                  sleep_until, called with the Instant in `shift`. */
+               HOST_SELECT_SLEEP } HostFunction;
+/* CONTROL_BREAK carries the target loop's state symbol in `node` and its value in `value`.
+   Verified programs keep it inside one function, so it never reaches a call or root. */
+typedef enum { CONTROL_SUCCESS, CONTROL_FAILURE, CONTROL_DEFECT, CONTROL_CANCEL, CONTROL_BREAK } ControlKind;
+
+typedef struct ChimiValue ChimiValue;
+/* A `Decimal`: decimal_abi.rs `ChimiDecimal`. The magnitude's halves (an
+   `unsigned __int128` member would raise the value's alignment), at most 38
+   digits; zero is never negative. */
+typedef struct { uint64_t high; uint64_t low; uint32_t scale; bool negative; } ChimiDecimal;
+typedef struct ChimiTaskContext ChimiTaskContext;
+typedef struct { const char *name; ChimiValue *value; } RuntimeField;
+typedef struct { uint64_t channel; uint64_t owner; uint64_t token; } RuntimeCapability;
+typedef struct MapNode MapNode;
+typedef struct ListNode ListNode;
+
+/* One node of a persistent vector: a 32-way radix trie whose leaves (height 0)
+   hold values and whose branches hold child nodes. Trie leaves are always full;
+   a list's tail leaf holds its last 1..32 values. Nodes are immutable once a
+   list value refers to them, so every version shares all untouched nodes. */
+struct ListNode {
+  uint32_t height;
+  uint32_t count;
+  void *slots[];
+};
+
+/* A persistent vector of `length` values. `root` is NULL until it outgrows one
+   leaf; `tail` is NULL only when empty. */
+typedef struct { ListNode *root; ListNode *tail; uint32_t length; } ListVector;
+
+/* Keys are any equatable value, kept in the internal structural order. */
+struct MapNode {
+  ChimiValue *key;
+  ChimiValue *value;
+  MapNode *left;
+  MapNode *right;
+  uint16_t height;
+};
+
+typedef struct ChimiCallable {
+  CallableKind kind;
+  uint32_t symbol;
+  uint32_t body;
+  uint32_t parameters_offset;
+  uint32_t parameters_length;
+  /* A declared function's local count, which sizes each call's environment. */
+  uint32_t local_count;
+  ChimiEnvironment *environment;
+  struct ChimiCallable *inner;
+  uint32_t requirement;
+  uint32_t interface_symbol;
+  uint32_t method;
+  const char *name;
+  uint32_t intrinsic;
+  HostFunction host;
+  int64_t shift;
+} ChimiCallable;
+
+struct ChimiValue {
+  ValueKind kind;
+  union {
+    int64_t integer;
+    double floating; /* always finite */
+    /* UTF-8 bytes with an explicit length, since Text may hold U+0000. The bytes are
+       also NUL-terminated, so Text without U+0000 can reach a C API directly. */
+    struct { const char *bytes; size_t length; } text;
+    bool boolean;
+    /* A List is the window [start, start + length) of a shared vector, so
+       slicing is O(1) amortized; see list_slice for when a window copies. */
+    struct { ListVector vector; uint32_t start; uint32_t length; } list;
+    /* A record, or a tuple (VALUE_TUPLE), whose fields have no names. */
+    struct { RuntimeField *fields; uint32_t length; } record;
+    struct { uint32_t constructor; const char *type_name; const char *variant_name;
+             RuntimeField *fields; uint32_t length; } constructed;
+    /* Normalized half-open bounds: `..=` already added one to the end. */
+    struct { int64_t start; int64_t end; } range;
+    ChimiCallable *callable;
+    MapNode *map;
+    const char *json_number;
+    uint64_t task;
+    RuntimeCapability capability;
+    /* CHIMI_ADDRESS_NAMED with a name id, or CHIMI_ADDRESS_DIRECT with an
+       incarnation id. */
+    struct { uint32_t kind; uint64_t target; } address;
+    /* Running: `supervisor`. A managed handle: its supervisor and membership. */
+    struct { uint64_t supervisor; uint64_t membership; } managed;
+    ChimiDecimal decimal;
+    /* `name` is the binding type's, for Debug.render. */
+    struct { uint32_t slot; uint32_t generation; const char *name; } handle;
+  } as;
+};
+
+/* `locals` has one slot per local of the body this environment runs: a
+   function's, or a constant initializer's, with the closures written in it. */
+struct ChimiEnvironment {
+  ChimiValue **locals;
+  ChimiValue **requirements;
+  uint32_t local_count;
+};
+
+/* `node` is where a failure or defect started (-1 when unknown), or a break's
+   target. `cause` is a failure's, defect's or cancellation's cause once built;
+   NULL means the fresh cause of the outcome itself (see control_cause in intrinsics/causes.rs). */
+struct ChimiControl {
+  ControlKind kind;
+  ChimiValue *value;
+  const char *message;
+  int64_t node;
+  ChimiValue *cause;
+};
+
+/* The root task runs `entry` in the main heap. A child task gets its own heap and
+   adopts `captures`, a fragment holding its callable value and the requirements it
+   captured; the context is malloc'd and the child frees it. */
+struct ChimiTaskContext {
+  ChimiRuntime *runtime;
+  ChimiEnvironment *environment;
+  ChimiNodeFn entry;
+  struct RuntimeFragment *captures;
+  uint64_t span;
+  /* The task that started this one: a child's result hands its exclusive
+     capabilities to it before the child ends. */
+  uint64_t parent;
+};
+
+/* What every incarnation of one spec runs: its body, copied into each new heap. A
+   handoff body also takes its start argument, which it asks the scheduler for.
+   The supervisor starts in Rust (intrinsics/process_starts.rs) build it. */
+typedef struct {
+  ChimiRuntime *runtime;
+  struct RuntimeFragment *body;
+  bool handoff;
+} ProcessSpecContext;
+
+typedef enum {
+  ALLOCATION_BYTES,
+  ALLOCATION_VALUE,
+  ALLOCATION_CONTROL,
+  ALLOCATION_ENVIRONMENT,
+  ALLOCATION_VALUE_POINTERS,
+  ALLOCATION_FIELDS,
+  ALLOCATION_CALLABLE,
+  ALLOCATION_MAP_NODE,
+  ALLOCATION_LIST_NODE,
+  /* An environment that nodes write after creating it; no value may point to one. */
+  ALLOCATION_FRAME_ENVIRONMENT,
+  ALLOCATION_KIND_COUNT,
+} AllocationKind;
+
+enum { CHIMI_MAX_INJECTED_SIGNALS = 64 };
+/* The most carriers `--carriers` accepts: each has a wake pipe, so this
+   bounds the descriptors they take. */
+enum { CARRIERS_MAX = 256 };
+
+struct ChimiRuntime {
+  const char *execution_id;
+  /* The root computation's name: the program entry's, or under `--test=<k>`
+     test k's, so each test's telemetry and outcome name the test. */
+  const char *computation;
+  bool full_trace;
+  /* `--clock=virtual`: the scheduler's deterministic time source. */
+  bool virtual_clock;
+  /* `--carriers=<n>`: how many carriers run the program's fibers, by
+     default one per core the process may run on (default_carriers);
+     carriers 1 and up run on threads the scheduler starts. */
+  uint32_t carriers;
+  /* `--clock-start`: the virtual source's Timestamp at Instant zero, in Unix ns. */
+  int64_t clock_start;
+  /* The Unix time at the execution clock's origin, set as the computation
+     starts (run.rs). */
+  int64_t start_unix_ns;
+  /* The parked tasks of a virtual-time deadlock, from the scheduler's report. */
+  char *deadlock_waiters;
+  /* The latest process incarnation that defected, from the scheduler's
+     termination report under any trace mode, and how many have defected. A
+     root that cannot finish names it, so a process defect is never only in
+     the trace. */
+  uint64_t last_defect_incarnation;
+  uint64_t last_defect_membership;
+  char *last_defect_message;
+  uint64_t process_defect_count;
+  /* The defect message of each task the scheduler defected for a channel
+     capability violation, from its report. */
+  void *capability_violations; /* scheduler_reports.rs owns the notes */
+  /* Set by --cancel, or asynchronously by a stop signal in a program
+     without the scheduler. */
+  volatile sig_atomic_t cancel;
+  /* `--signal`: a stop signal the virtual clock delivers at
+     `injected_signal_at` nanoseconds; 0 for none. */
+  int32_t injected_signal;
+  int64_t injected_signal_at;
+  /* `--signal=HUP@...` and the user signals: std/signal signals the virtual
+     clock latches. */
+  ChimiInjectedSignal injected_user_signals[CHIMI_MAX_INJECTED_SIGNALS];
+  size_t injected_user_signal_count;
+  bool silent;
+  FILE *telemetry;
+  FILE *outcome;
+  uint32_t max_line_bytes;
+  /* std/log: the least severe level written (0 debug .. 3 error), and the
+     file named by --log-file, or NULL for standard error. */
+  int64_t log_level;
+  FILE *log_file;
+  /* std/metrics: the file named by --metrics-file, written at exit, or NULL
+     when nothing is recorded. */
+  FILE *metrics_file;
+  /* The telemetry stream's next sequence number. It and
+     trace_events_constructed change only under the trace lock (chimi-runtime
+     telemetry.rs), which an emitter holds for a whole event, so events from
+     several carriers come out whole and numbered in the order written. */
+  uint64_t next_sequence;
+  /* Span ids are unique across the process, so every carrier takes them
+     from one counter. */
+  _Atomic uint64_t next_span;
+  /* Telemetry events built for the telemetry file: the runtime's own and the
+     scheduler's. 0 under --trace=off (lab scenario OB01). */
+  uint64_t trace_events_constructed;
+};
+
+/* What the runner's arguments set besides ChimiRuntime (startup.rs). */
+typedef struct {
+  const char *telemetry_path;
+  const char *outcome_path;
+  const char *memory_report_path;
+  const char *profile_path;
+  const char *log_path;
+  const char *metrics_path;
+  /* The test to run, or -1 for the program's entry. */
+  int64_t test_index;
+  uint32_t benchmark_repeats;
+  /* The index in argv of the first application argument. */
+  int32_t first_argument;
+  bool carriers_given;
+} ChimiRunnerOptions;
+
+/* Per-owner heaps (docs/architecture/supervised-process-runtime.md).
+
+   Every allocation carries a header that names its area. An area belongs to one
+   owner heap, to one detached fragment, or to the static constants:
+
+   - A heap's base area holds what its owner allocates outside every region.
+     Nothing reclaims it before the heap is destroyed.
+   - A region (AllocationScope) is opened by each `loop` and by
+     Stream.process_utf8_lines. It has a young area for what the current pass
+     allocates, a survivor area for what earlier passes kept, and the areas of
+     fragments adopted during the pass.
+   - A fragment area holds a copy made for a transfer between owners. Adoption
+     hands the whole area to the receiver's innermost region in O(1).
+   - The static area holds module constants, which every owner shares.
+
+   Invariants:
+   - A heap value never points into another heap or into a fragment, so a heap
+     can be destroyed, and a fragment freed, without looking at anything else.
+   - Values never change after construction (the one exception, list_slice's
+     compaction, allocates into the area of the value it updates, and leaves
+     module constants alone when carriers run on threads). So a value
+     never points to a value allocated after it, and a survivor never points to
+     a young value. A minor pass therefore marks from the state through young
+     allocations only, and survivors are walked only by a full pass.
+   - Environments that nodes write after creating them are frame environments
+     (ALLOCATION_FRAME_ENVIRONMENT). No value points to one; marking and copying
+     check the kind of every allocation they reach, so a violation aborts.
+
+   A pass boundary moves the young chunk allocations that the roots reach into
+   survivor blocks (heap/collector.rs) and rewrites the roots, which are passed by
+   address. So across allocation_scope_collect or allocation_scope_end, a C frame may
+   keep a pointer to a value of that region's current pass only through those roots;
+   everything older never moves. The runtime switches the current heap around every scheduler request
+   (chimi-runtime scheduler.rs, serve), because a fiber resumes only by returning from one. */
+typedef struct AllocationHeader AllocationHeader;
+typedef struct AllocationArea AllocationArea;
+typedef struct AllocationScope AllocationScope;
+typedef struct RuntimeHeap RuntimeHeap;
+
+typedef enum { AREA_YOUNG, AREA_SURVIVOR, AREA_BASE, AREA_FRAGMENT, AREA_STATIC } AreaRole;
+
+struct AllocationHeader {
+  /* The area's list link; for a chunk allocation (see YoungChunk), which is in no
+     list, the copy it was moved to at its pass boundary, or NULL. */
+  AllocationHeader *next;
+  AllocationArea *area;
+  size_t bytes;
+  uint64_t mark_epoch;
+  AllocationKind kind;
+  bool in_chunk;
+};
+
+/* A region's young allocations are bumped out of chunks it owns (CHI-219,
+   docs/performance/native-bump-allocation-design.md). A chunk allocation is in no
+   area list: a walk of the chunk finds it, by its header's size. */
+enum { YOUNG_CHUNK_BYTES = 16 * 1024, YOUNG_CHUNK_CACHE = 16 };
+typedef struct YoungChunk {
+  struct YoungChunk *next;
+  /* Where the allocations of a filled chunk end; the region's `bump` for the last. */
+  unsigned char *used;
+  _Alignas(16) unsigned char data[];
+} YoungChunk;
+enum { YOUNG_CHUNK_CAPACITY = YOUNG_CHUNK_BYTES - offsetof(YoungChunk, data),
+       YOUNG_CHUNK_LARGEST = YOUNG_CHUNK_CAPACITY / 4 };
+
+struct AllocationArea {
+  AreaRole role;
+  /* The owner heap; NULL for a fragment and for static data. */
+  RuntimeHeap *heap;
+  /* The region of a young or survivor area; NULL otherwise. */
+  AllocationScope *scope;
+  AllocationHeader *allocations;
+  size_t bytes;
+  size_t count;
+  /* The next adopted area of the same region (young areas only). */
+  AllocationArea *next;
+};
+
+struct AllocationScope {
+  AllocationScope *parent;
+  RuntimeHeap *heap;
+  /* `young` is the area this region allocates into; `adopted` lists the areas of
+     fragments received since the last pass, which join the young generation. */
+  AllocationArea young;
+  AllocationArea *adopted;
+  AllocationArea survivors;
+  /* Survivor bytes right after the last full pass, or after the first pass that
+     promoted anything. A full pass runs once survivors reach twice this and grew
+     by at least REGION_FULL_MIN_GROWTH, so a small state that is replaced on every
+     pass does not run a full pass on every other pass. */
+  size_t full_baseline;
+  bool has_baseline;
+  /* The young area's chunks, oldest first, and the free space of the last one. */
+  YoungChunk *first_chunk;
+  YoungChunk *last_chunk;
+  unsigned char *bump;
+  unsigned char *bump_end;
+  /* Payload bytes and count of the chunk allocations not yet added to the memory
+     counters (see heap/young.rs, flush_counts). */
+  size_t pending_bytes;
+  size_t pending_count;
+  /* Most of the last pass's young bytes survived it. Moving survivors out of the
+     chunks would then cost more than bumping saves, so this pass links its
+     allocations to the young list instead, as they would have to be anyway. */
+  bool links_young;
+  size_t live_bytes;
+  size_t peak_live_bytes;
+  size_t total_allocated_bytes;
+  size_t allocated_bytes_by_kind[ALLOCATION_KIND_COUNT];
+  uint64_t collections;
+  uint64_t full_collections;
+  /* Allocations marked by passes, roots included, and bytes promoted to survivors:
+     together they bound a pass's work, which must not grow with old survivors. */
+  uint64_t scanned_allocations;
+  size_t promoted_bytes;
+};
+
+struct RuntimeHeap {
+  uint64_t owner;
+  /* Under --profile-file, the id of the node this heap's owner is evaluating, plus 1,
+     or 0 before its first node. Each heap keeps its own, so a task's allocations are
+     charged to its own nodes. */
+  uint32_t profiled_node_plus_one;
+  /* Payload bytes of the allocations this heap owns now, and their peak: the memory
+     report's `process_heap_peak_value_bytes` is the largest peak of an incarnation. */
+  size_t live_bytes;
+  size_t peak_live_bytes;
+  AllocationScope *innermost;
+  AllocationArea base;
+  /* Areas of fragments adopted outside every region; they belong to the base. */
+  AllocationArea *adopted;
+};
+
+typedef enum { HEAP_OK = 0, HEAP_FOREIGN_POINTER = 1 } HeapStatus;
+
+/* Process-wide accounting, so tests can prove that memory stays flat and that
+   destroying heaps and fragments returns every allocation. Footprint bytes count
+   headers and fragment records as well as payloads; static constants are excluded.
+   Each carrier keeps its own copy, a signed delta: an allocation made on one
+   carrier can be freed on another, so one carrier's count can fall below zero,
+   and only the sum over carriers (heap_totals_sum) is the process's. A peak is
+   recorded per carrier (record_peak in chimi-runtime heap/allocator.rs), which is the process's with one
+   carrier or in the simulation; with several carrier threads the report's
+   peaks are the process-wide ones its fold keeps. */
+typedef struct {
+  int64_t live_allocations;
+  int64_t footprint_bytes;
+  int64_t peak_footprint_bytes;
+  int64_t live_fragments;
+  int64_t fragment_footprint_bytes;
+  int64_t peak_fragment_footprint_bytes;
+  int64_t live_heaps;
+  /* Freed small blocks kept for reuse (heap/small_blocks.rs); not live. */
+  int64_t cached_bytes;
+} HeapTotals;
+
+enum { REGION_FULL_MIN_GROWTH = 4 * 1024 };
+
+/* The main heap (owner 1) and the static area are Rust's (chimi-runtime
+   heap/allocator.rs). */
+extern RuntimeHeap chimi_runtime_main_heap;
+#define main_heap chimi_runtime_main_heap
+extern AllocationArea chimi_runtime_static_area;
+#define static_area chimi_runtime_static_area
+/* Mark epochs are unique across the process, not per carrier or per heap, so an
+   allocation that moves between heaps or carriers can never carry a stale epoch
+   that a later pass reuses (parallel-scheduler.md, "Runtime state by owner");
+   the collector (heap/collector.rs) takes them from one process-wide counter.
+   Epochs a carrier takes from that counter at once. A loop pass collects,
+   so one atomic add per pass made the counter's cache line bounce between
+   carriers on every pass: a counting loop ran 1.7 times faster on four
+   carriers instead of close to four (step 3 PR 6). One carrier alone takes
+   consecutive blocks, so it sees the same epochs as with a counter. */
+enum { MARK_EPOCH_BLOCK = 4096 };
+
+/* The operation profile (--profile-file): per Core node, how often it was evaluated
+   and what it allocated itself, not counting the nodes it ran. NULL unless profiling,
+   so an unprofiled run pays a branch at each node's entry and exit and one per
+   allocation. */
+typedef struct {
+  const char *operation;
+  uint64_t evaluations;
+  uint64_t allocations;
+  uint64_t allocated_bytes;
+} ProfileRow;
+/* Allocated once at startup and indexed by node, and shared by every carrier,
+   so each count is a relaxed atomic add (allocator.rs, which holds it, and
+   eval.rs). */
+extern ProfileRow *chimi_runtime_profile_rows;
+#define profile_rows chimi_runtime_profile_rows
+
+/* Ends the process for a fatal runtime error, from any carrier thread; only
+   the first caller runs exit and its console drain (process_end.rs). */
+_Noreturn void chimi_runtime_exit_v1(int32_t code);
+#define runtime_exit chimi_runtime_exit_v1
+/* Reports exhausted memory and exits 70 (process_end.rs). */
+_Noreturn void chimi_runtime_exhausted_memory(void);
+#define exhausted_memory chimi_runtime_exhausted_memory
+
+/* Freed blocks of up to SMALL_BLOCK_LIMIT bytes are kept on per-size free lists and
+   reused, because a message or a pass allocates and frees many small blocks and the
+   system allocator dominated their cost. Each list keeps at most SMALL_BLOCK_CACHE
+   blocks, so the cache is bounded. Sanitizer builds skip it so that a use after free
+   is still reported. */
+enum { SMALL_BLOCK_GRAIN = 16, SMALL_BLOCK_LIMIT = 256, SMALL_BLOCK_CACHE = 4096 };
+typedef struct SmallBlock { struct SmallBlock *next; } SmallBlock;
+/* One carrier's free lists, one per size class, and their lengths. The cache
+   that keeps them is Rust (chimi-runtime heap/small_blocks.rs). */
+typedef struct {
+  SmallBlock *lists[SMALL_BLOCK_LIMIT / SMALL_BLOCK_GRAIN];
+  uint32_t counts[SMALL_BLOCK_LIMIT / SMALL_BLOCK_GRAIN];
+} SmallBlockCache;
+
+
+
+/* The state of the fiber that is running: the heap it allocates in and, when set, the
+   area allocate() uses instead of that heap's innermost one (static constants,
+   fragment copies, and list_slice's in-place compaction). It belongs to the fiber,
+   not to the thread, so the scheduler request (scheduler.rs) saves it before a park and restores it on
+   resume. */
+typedef struct {
+  RuntimeHeap *heap;
+  AllocationArea *target;
+} FiberContext;
+
+/* What reclaiming scopes allocated and kept, for the memory report's
+   `scoped_*` fields. */
+typedef struct {
+  size_t total_allocated_bytes;
+  size_t allocated_bytes_by_kind[ALLOCATION_KIND_COUNT];
+  size_t peak_live_bytes;
+  size_t retained_bytes;
+  uint64_t collections;
+  uint64_t full_collections;
+  uint64_t scanned_allocations;
+} ScopeTotals;
+
+/* Everything one carrier thread mutates while it runs fibers (R4 step 1,
+   docs/architecture/parallel-scheduler.md "Runtime state by owner"). There is one
+   carrier today, so `carrier` names one static instance and every access folds to a
+   fixed address, as the statics it replaced did. A field here may be scratch that a
+   run leaves clean, a cache, or a counter that a later step sums across carriers;
+   none of it may be held across a scheduler request, because once fibers move
+   between carriers the fiber may resume on another one. Process-wide tables whose
+   ids travel inside values (handle counts, files, bindings, test logs), signal state
+   and constants stay file-scope globals. */
+struct Carrier {
+  FiberContext fiber;
+  /* Process-wide accounting, so tests can prove that memory stays flat and that
+     destroying heaps and fragments returns every allocation. */
+  HeapTotals heap_totals;
+  /* Footprint of the young chunk allocations whose counters are still deferred to
+     their scope's next flush. Bumping one only adds to this, so the true footprint
+     (footprint_bytes plus this) peaks just before it falls: footprint_sub and
+     footprint_add record the peak there. */
+  int64_t pending_footprint_bytes;
+  /* This carrier's footprints as last folded into the process-wide counters
+     (heap/allocator.rs fold); used only with several carrier threads. */
+  int64_t folded_footprint_bytes;
+  int64_t folded_fragment_footprint_bytes;
+  /* Bytes allocated outside every region, static constants included. Nothing
+     reclaims them before exit. */
+  uint64_t unscoped_allocated_bytes;
+  /* Visited-set slots examined by every capture transfer so far; the memory
+     report's `capture_transfer_probes`, so a test can bound transfer work without
+     timing it. */
+  uint64_t capture_transfer_probes;
+  /* The largest peak of live payload bytes of any incarnation's heap. */
+  size_t process_heap_peak_value_bytes;
+  /* Values and payload bytes that message copies (Process.send) duplicated: the
+     memory report's `copied_values` and `copied_bytes`. Only a copy made with
+     `copy_counting` set adds to them. */
+  bool copy_counting;
+  uint64_t copied_values;
+  uint64_t copied_bytes;
+  /* The foreign owner the last failed fragment_copy reached. */
+  uint64_t fragment_copy_foreign_owner;
+  SmallBlockCache small_blocks;
+  YoungChunk *young_chunk_cache;
+  uint32_t young_chunk_cache_count;
+  /* The pass in progress. Marking reaches only this region's young allocations, plus
+     its survivors in a full pass: everything else is older than the region's values
+     or than the pass, so it cannot reach them. */
+  AllocationScope *collecting_scope;
+  bool collecting_full;
+  bool collecting_foreign;
+  uint64_t collecting_epoch;
+  /* This carrier's unused mark epochs, [next_epoch, end_epoch): taken from
+     the process-wide counter a block at a time (heap/collector.rs). */
+  uint64_t next_epoch;
+  uint64_t end_epoch;
+  /* This carrier's unused span ids, [next_span, end_span), taken from the
+     runtime's counter a block at a time when several carriers run
+     (take_spans). */
+  uint64_t next_span;
+  uint64_t end_span;
+  PointerStack mark_stack;
+  PointerStack copy_stack;
+  /* Copies that the fragment copy (heap/fragment.rs) still has to redirect. Copying never yields, so one stack,
+     kept between copies, serves every heap. */
+  PointerStack copy_pending;
+  /* fs_read's buffer: read(2) fills it and the bytes are copied out before any
+     park. NULL until the first read. */
+  char *fs_read_chunk;
+  /* What the outermost reclaiming scopes that ended on this carrier
+     allocated and kept (eval.rs end_measured_scope), summed in the memory
+     report. */
+  ScopeTotals scope_totals;
+  /* The address below which a call on this carrier's own thread stack
+     defects (guard_host_stack); 0 disables the check. Each carrier thread has
+     its own stack. */
+  uintptr_t host_stack_limit;
+  /* The thread carrier_bind gave this carrier to; chimi_runtime_task_entry_v1 checks it
+     when several carriers run, since a thread that never bound aliases
+     carrier 0. */
+  pthread_t thread;
+  bool bound;
+  /* This carrier's thread holds the console lock (chimi-runtime
+     intrinsics/console_io.rs). A Carrier field rather than a
+     thread-local of its own: a writer parks between leaving and entering the
+     lock, and may resume on another thread (`carrier` is read afresh). */
+  bool console_lock_held;
+};
+
+/* The carriers' records, their count and how they run are Rust's
+   (chimi-runtime carriers.rs): carrier 0 is the main thread's and runs every
+   fiber until more carriers are created; the others are allocated once, by
+   carriers_create, before any carrier thread starts, and live until exit.
+   Which carrier a thread runs is a thread-local in runtime.c. */
+extern size_t chimi_runtime_carrier_count;
+#define carrier_count chimi_runtime_carrier_count
+Carrier *chimi_runtime_carrier_at(size_t index);
+#define carrier_at chimi_runtime_carrier_at
+void chimi_runtime_carriers_create_v1(size_t count, bool simulation);
+
+
+/* Binding a thread to a carrier (chimi-runtime carriers.rs). The static
+   wrappers below serve the C fixtures that include this file
+   (tests/fixtures/carrier-threads-stress.c). */
+void chimi_runtime_carrier_bind_v1(Carrier *chosen);
+void chimi_runtime_enter_carrier_thread_v1(void *context, uint32_t index);
+static void carrier_bind(Carrier *chosen) { chimi_runtime_carrier_bind_v1(chosen); }
+
+/* Sizes the carriers at `count`, at least 1 (two in the simulation). Called
+   once, on the main thread, before any carrier thread starts and before
+   anything runs on carrier 1 or later, so those carriers start zeroed. */
+static void carriers_create(size_t count) { chimi_runtime_carriers_create_v1(count, CARRIER_SIMULATION); }
+
+/* Sums every carrier's counters into the process's, with the largest peak of
+   each; footprint_bytes includes the young bytes still deferred. A carrier
+   thread may be changing its own while this reads, so it is exact only once no
+   fiber runs or in the simulation, whose carriers share one thread. For the
+   carrier-thread stress fixture (tests/fixtures/carrier-threads-stress.c),
+   which includes this file; the memory report sums in reports.rs. */
+static HeapTotals heap_totals_sum(void) {
+  HeapTotals sum = {0};
+  for (size_t index = 0; index < carrier_count; ++index) {
+    const HeapTotals *own = &carrier_at(index)->heap_totals;
+    sum.live_allocations += own->live_allocations;
+    sum.footprint_bytes += own->footprint_bytes + carrier_at(index)->pending_footprint_bytes;
+    if (own->peak_footprint_bytes > sum.peak_footprint_bytes) sum.peak_footprint_bytes = own->peak_footprint_bytes;
+    sum.live_fragments += own->live_fragments;
+    sum.fragment_footprint_bytes += own->fragment_footprint_bytes;
+    if (own->peak_fragment_footprint_bytes > sum.peak_fragment_footprint_bytes)
+      sum.peak_fragment_footprint_bytes = own->peak_fragment_footprint_bytes;
+    sum.live_heaps += own->live_heaps;
+    sum.cached_bytes += own->cached_bytes;
+  }
+  return sum;
+}
+
+static AllocationArea *current_area(void) {
+  Carrier *const here = carrier;
+  if (here->fiber.target) return here->fiber.target;
+  return here->fiber.heap->innermost ? &here->fiber.heap->innermost->young : &here->fiber.heap->base;
+}
+
+/* Process-wide footprints and their peaks with several carrier threads
+   (step 3 PR 6b). Each carrier folds its change into them once it has moved
+   FOOTPRINT_FOLD_BYTES from what it last folded, so the counters are within
+   carrier_count * FOOTPRINT_FOLD_SLACK of the true sum and a peak is the
+   largest folded sum. Young allocations are checked once per chunk
+   (young_bump), not per allocation, hence the chunk in the slack. One
+   atomic add per 64 KiB of change, instead of one per allocation, keeps the
+   carriers off one cache line (as the mark epochs). */
+enum { FOOTPRINT_FOLD_BYTES = 64 * 1024, FOOTPRINT_FOLD_SLACK = FOOTPRINT_FOLD_BYTES + YOUNG_CHUNK_BYTES };
+#define process_footprint_bytes chimi_runtime_process_footprint_bytes
+#define process_peak_footprint_bytes chimi_runtime_process_peak_footprint_bytes
+#define process_fragment_footprint_bytes chimi_runtime_process_fragment_footprint_bytes
+#define process_peak_fragment_footprint_bytes chimi_runtime_process_peak_fragment_footprint_bytes
+/* The counters themselves are Rust's (heap/allocator.rs). */
+extern _Atomic int64_t process_footprint_bytes;
+extern _Atomic int64_t process_peak_footprint_bytes;
+extern _Atomic int64_t process_fragment_footprint_bytes;
+extern _Atomic int64_t process_peak_fragment_footprint_bytes;
+
+/* The footprint accounting is Rust (chimi-runtime heap/allocator.rs), with the
+   allocator that keeps it and the counters above. */
+void chimi_footprint_add_v1(Carrier *here, size_t bytes);
+void chimi_footprint_sub_v1(Carrier *here, size_t bytes);
+void chimi_fragment_footprint_add_v1(Carrier *here, size_t bytes);
+void chimi_fragment_footprint_sub_v1(Carrier *here, size_t bytes);
+static void footprint_add(size_t bytes) { chimi_footprint_add_v1(carrier, bytes); }
+static void footprint_sub(size_t bytes) { chimi_footprint_sub_v1(carrier, bytes); }
+static void fragment_footprint_add(size_t bytes) { chimi_fragment_footprint_add_v1(carrier, bytes); }
+static void fragment_footprint_sub(size_t bytes) { chimi_fragment_footprint_sub_v1(carrier, bytes); }
+
+
+/* The young chunks and the regions' start and end are Rust (chimi-runtime
+   heap/young.rs): its per-carrier cache of empty chunks, the deferred counts of a
+   pass's chunk allocations, the reset of a region's chunks at a pass boundary,
+   and a region's start and the end of its accounting. */
+void chimi_scope_begin_v1(Carrier *here, AllocationScope *scope);
+/* Adds the chunk allocations made since the last call to the memory counters; the
+   collector calls it, and so does the list harness. */
+void chimi_young_flush_counts_v1(Carrier *here, AllocationScope *scope);
+static void allocation_scope_begin(AllocationScope *scope) { chimi_scope_begin_v1(carrier, scope); }
+
+
+/* The allocator is Rust (chimi-runtime heap/allocator.rs): `count` zeroed items
+   of `size` bytes in the running fiber's area, from the innermost region's young
+   chunks when they fit. It ends the program on overflow or exhausted memory. */
+void *chimi_allocate_v1(size_t count, size_t size);
+/* It reads the running carrier itself, the way `carrier` does here: passing
+   it from an inlined wrapper grew a small program by 13 KB, and an out-of-line
+   wrapper cost a loop 4% more instructions. */
+static void *allocate(size_t count, size_t size) { return chimi_allocate_v1(count, size); }
+
+static AllocationHeader *allocation_header(const void *value) {
+  return value ? (AllocationHeader *)value - 1 : NULL;
+}
+
+static void allocation_kind(void *value, AllocationKind kind) {
+  AllocationHeader *header = allocation_header(value);
+  AllocationScope *scope = header->area->scope;
+  if (scope && header->kind != kind) {
+    scope->allocated_bytes_by_kind[header->kind] -= header->bytes;
+    scope->allocated_bytes_by_kind[kind] += header->bytes;
+  }
+  header->kind = kind;
+}
+
+/* Which values count as references to a channel, task or native handle, and
+   the counts themselves, are Rust's (chimi-runtime counted_handles.rs and
+   handle_counts_abi.rs). */
+void chimi_runtime_reset_counted_handles_v1(void);
+size_t chimi_handle_counts_len_v1(void);
+size_t chimi_handle_counts_capacity_v1(void);
+
+/* A fragment's record. Its area is the first member, so once the area is adopted
+   the record lives on as that area and is freed with it (heap/fragment.rs). */
+enum { FRAGMENT_ROOTS = 2 };
+typedef struct RuntimeFragment {
+  AllocationArea area;
+  uint32_t root_count;
+  void *roots[FRAGMENT_ROOTS];
+} RuntimeFragment;
+
+/* One call of a C binding function (chimi_binding.h). */
+struct ChimiBindingCall {
+  ChimiRuntime *runtime;
+  ChimiValue **arguments;
+  uint32_t argument_count;
+  uint32_t call_node;
+  /* Which arguments are open handles the call holds (binding_calls.rs, hold). */
+  bool *held;
+};
+
+
+/* The heap and value structs above are mirrored in Rust (chimi-runtime
+   heap/layout.rs) for the allocator and collector moving there (CHI-305 step
+   5). These asserts hold the C side to the mirror's numbers; the
+   runtime_layout test holds the mirror to these lines. */
+/* A list vector's trie width (mirrored in chimi-runtime heap/layout.rs). */
+enum { LIST_BITS = 5, LIST_WIDTH = 1 << LIST_BITS, LIST_MASK = LIST_WIDTH - 1 };
+
+/* BEGIN generated layout asserts: chimi-runtime heap/layout.rs LAYOUT.
+   Regenerate with CHIMI_LAYOUT_BLESS=1 cargo test -p chimi --test runtime_layout. */
+#define CHIMI_LAYOUT_CLASS(x) _Generic((x), _Bool: 3, float: 4, double: 4, \
+  default: ((__typeof__(x))-1 < (__typeof__(x))1 ? 1 : 2))
+_Static_assert(LIST_BITS == 5, "layout: LIST_BITS");
+_Static_assert(VALUE_VOID == 0, "layout: VALUE_VOID");
+_Static_assert(VALUE_INTEGER == 1, "layout: VALUE_INTEGER");
+_Static_assert(VALUE_FLOAT == 2, "layout: VALUE_FLOAT");
+_Static_assert(VALUE_TEXT == 3, "layout: VALUE_TEXT");
+_Static_assert(VALUE_BOOLEAN == 4, "layout: VALUE_BOOLEAN");
+_Static_assert(VALUE_LIST == 5, "layout: VALUE_LIST");
+_Static_assert(VALUE_RECORD == 6, "layout: VALUE_RECORD");
+_Static_assert(VALUE_CONSTRUCTED == 7, "layout: VALUE_CONSTRUCTED");
+_Static_assert(VALUE_CALLABLE == 8, "layout: VALUE_CALLABLE");
+_Static_assert(VALUE_MAP == 9, "layout: VALUE_MAP");
+_Static_assert(VALUE_JSON_NUMBER == 10, "layout: VALUE_JSON_NUMBER");
+_Static_assert(VALUE_TASK == 11, "layout: VALUE_TASK");
+_Static_assert(VALUE_CHANNEL_SENDER == 12, "layout: VALUE_CHANNEL_SENDER");
+_Static_assert(VALUE_CHANNEL_RECEIVER == 13, "layout: VALUE_CHANNEL_RECEIVER");
+_Static_assert(VALUE_CHANNEL_COMPLETION == 14, "layout: VALUE_CHANNEL_COMPLETION");
+_Static_assert(VALUE_TUPLE == 15, "layout: VALUE_TUPLE");
+_Static_assert(VALUE_RANGE == 16, "layout: VALUE_RANGE");
+_Static_assert(VALUE_DURATION == 17, "layout: VALUE_DURATION");
+_Static_assert(VALUE_INSTANT == 18, "layout: VALUE_INSTANT");
+_Static_assert(VALUE_TIMESTAMP == 19, "layout: VALUE_TIMESTAMP");
+_Static_assert(VALUE_DECIMAL == 20, "layout: VALUE_DECIMAL");
+_Static_assert(VALUE_PROCESS_ADDRESS == 21, "layout: VALUE_PROCESS_ADDRESS");
+_Static_assert(VALUE_PROCESS_INBOX == 22, "layout: VALUE_PROCESS_INBOX");
+_Static_assert(VALUE_SUPERVISOR_RUNNING == 23, "layout: VALUE_SUPERVISOR_RUNNING");
+_Static_assert(VALUE_MANAGED_PROCESS == 24, "layout: VALUE_MANAGED_PROCESS");
+_Static_assert(VALUE_MANAGED_SUPERVISOR == 25, "layout: VALUE_MANAGED_SUPERVISOR");
+_Static_assert(VALUE_PROCESS_MONITOR == 26, "layout: VALUE_PROCESS_MONITOR");
+_Static_assert(VALUE_SET == 27, "layout: VALUE_SET");
+_Static_assert(VALUE_BYTES == 28, "layout: VALUE_BYTES");
+_Static_assert(VALUE_CAUSE == 29, "layout: VALUE_CAUSE");
+_Static_assert(VALUE_TEST_RECORDER == 30, "layout: VALUE_TEST_RECORDER");
+_Static_assert(VALUE_TEST_SCRIPT == 31, "layout: VALUE_TEST_SCRIPT");
+_Static_assert(VALUE_TEST_MAILBOX == 32, "layout: VALUE_TEST_MAILBOX");
+_Static_assert(VALUE_NATIVE_HANDLE == 33, "layout: VALUE_NATIVE_HANDLE");
+_Static_assert(sizeof(ValueKind) == 4, "layout: sizeof(ValueKind)");
+_Static_assert(CALL_DECLARED == 0, "layout: CALL_DECLARED");
+_Static_assert(CALL_CLOSURE == 1, "layout: CALL_CLOSURE");
+_Static_assert(CALL_DEPENDENCY == 2, "layout: CALL_DEPENDENCY");
+_Static_assert(CALL_HOST == 3, "layout: CALL_HOST");
+_Static_assert(CALL_INTRINSIC == 4, "layout: CALL_INTRINSIC");
+_Static_assert(CALL_CONSTRUCTOR == 5, "layout: CALL_CONSTRUCTOR");
+_Static_assert(sizeof(CallableKind) == 4, "layout: sizeof(CallableKind)");
+_Static_assert(sizeof(HostFunction) == 4, "layout: sizeof(HostFunction)");
+_Static_assert(CONTROL_SUCCESS == 0, "layout: CONTROL_SUCCESS");
+_Static_assert(CONTROL_FAILURE == 1, "layout: CONTROL_FAILURE");
+_Static_assert(CONTROL_DEFECT == 2, "layout: CONTROL_DEFECT");
+_Static_assert(CONTROL_CANCEL == 3, "layout: CONTROL_CANCEL");
+_Static_assert(CONTROL_BREAK == 4, "layout: CONTROL_BREAK");
+_Static_assert(sizeof(ControlKind) == 4, "layout: sizeof(ControlKind)");
+_Static_assert(ALLOCATION_BYTES == 0, "layout: ALLOCATION_BYTES");
+_Static_assert(ALLOCATION_VALUE == 1, "layout: ALLOCATION_VALUE");
+_Static_assert(ALLOCATION_CONTROL == 2, "layout: ALLOCATION_CONTROL");
+_Static_assert(ALLOCATION_ENVIRONMENT == 3, "layout: ALLOCATION_ENVIRONMENT");
+_Static_assert(ALLOCATION_VALUE_POINTERS == 4, "layout: ALLOCATION_VALUE_POINTERS");
+_Static_assert(ALLOCATION_FIELDS == 5, "layout: ALLOCATION_FIELDS");
+_Static_assert(ALLOCATION_CALLABLE == 6, "layout: ALLOCATION_CALLABLE");
+_Static_assert(ALLOCATION_MAP_NODE == 7, "layout: ALLOCATION_MAP_NODE");
+_Static_assert(ALLOCATION_LIST_NODE == 8, "layout: ALLOCATION_LIST_NODE");
+_Static_assert(ALLOCATION_FRAME_ENVIRONMENT == 9, "layout: ALLOCATION_FRAME_ENVIRONMENT");
+_Static_assert(ALLOCATION_KIND_COUNT == 10, "layout: ALLOCATION_KIND_COUNT");
+_Static_assert(sizeof(AllocationKind) == 4, "layout: sizeof(AllocationKind)");
+_Static_assert(AREA_YOUNG == 0, "layout: AREA_YOUNG");
+_Static_assert(AREA_SURVIVOR == 1, "layout: AREA_SURVIVOR");
+_Static_assert(AREA_BASE == 2, "layout: AREA_BASE");
+_Static_assert(AREA_FRAGMENT == 3, "layout: AREA_FRAGMENT");
+_Static_assert(AREA_STATIC == 4, "layout: AREA_STATIC");
+_Static_assert(sizeof(AreaRole) == 4, "layout: sizeof(AreaRole)");
+_Static_assert(YOUNG_CHUNK_BYTES == 16384, "layout: YOUNG_CHUNK_BYTES");
+_Static_assert(YOUNG_CHUNK_CACHE == 16, "layout: YOUNG_CHUNK_CACHE");
+_Static_assert(YOUNG_CHUNK_CAPACITY == 16368, "layout: YOUNG_CHUNK_CAPACITY");
+_Static_assert(YOUNG_CHUNK_LARGEST == 4092, "layout: YOUNG_CHUNK_LARGEST");
+_Static_assert(SMALL_BLOCK_GRAIN == 16, "layout: SMALL_BLOCK_GRAIN");
+_Static_assert(SMALL_BLOCK_LIMIT == 256, "layout: SMALL_BLOCK_LIMIT");
+_Static_assert(SMALL_BLOCK_CACHE == 4096, "layout: SMALL_BLOCK_CACHE");
+_Static_assert(FRAGMENT_ROOTS == 2, "layout: FRAGMENT_ROOTS");
+_Static_assert(REGION_FULL_MIN_GROWTH == 4096, "layout: REGION_FULL_MIN_GROWTH");
+_Static_assert(MARK_EPOCH_BLOCK == 4096, "layout: MARK_EPOCH_BLOCK");
+_Static_assert(HEAP_OK == 0, "layout: HEAP_OK");
+_Static_assert(HEAP_FOREIGN_POINTER == 1, "layout: HEAP_FOREIGN_POINTER");
+_Static_assert(sizeof(HeapStatus) == 4, "layout: sizeof(HeapStatus)");
+_Static_assert(sizeof(ChimiDecimal) == 24, "layout: sizeof(ChimiDecimal)");
+_Static_assert(_Alignof(ChimiDecimal) == 8, "layout: _Alignof(ChimiDecimal)");
+_Static_assert(offsetof(ChimiDecimal, high) == 0, "layout: offsetof(ChimiDecimal, high)");
+_Static_assert(sizeof(((ChimiDecimal *)0)->high) == 8, "layout: sizeof(((ChimiDecimal *)0)->high)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->high) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->high)");
+_Static_assert(offsetof(ChimiDecimal, low) == 8, "layout: offsetof(ChimiDecimal, low)");
+_Static_assert(sizeof(((ChimiDecimal *)0)->low) == 8, "layout: sizeof(((ChimiDecimal *)0)->low)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->low) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->low)");
+_Static_assert(offsetof(ChimiDecimal, scale) == 16, "layout: offsetof(ChimiDecimal, scale)");
+_Static_assert(sizeof(((ChimiDecimal *)0)->scale) == 4, "layout: sizeof(((ChimiDecimal *)0)->scale)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->scale) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->scale)");
+_Static_assert(offsetof(ChimiDecimal, negative) == 20, "layout: offsetof(ChimiDecimal, negative)");
+_Static_assert(sizeof(((ChimiDecimal *)0)->negative) == 1, "layout: sizeof(((ChimiDecimal *)0)->negative)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->negative) == 3, "layout: CHIMI_LAYOUT_CLASS(((ChimiDecimal *)0)->negative)");
+_Static_assert(sizeof(RuntimeField) == 16, "layout: sizeof(RuntimeField)");
+_Static_assert(offsetof(RuntimeField, name) == 0, "layout: offsetof(RuntimeField, name)");
+_Static_assert(sizeof(((RuntimeField *)0)->name) == 8, "layout: sizeof(((RuntimeField *)0)->name)");
+_Static_assert(offsetof(RuntimeField, value) == 8, "layout: offsetof(RuntimeField, value)");
+_Static_assert(sizeof(((RuntimeField *)0)->value) == 8, "layout: sizeof(((RuntimeField *)0)->value)");
+_Static_assert(sizeof(RuntimeCapability) == 24, "layout: sizeof(RuntimeCapability)");
+_Static_assert(offsetof(RuntimeCapability, channel) == 0, "layout: offsetof(RuntimeCapability, channel)");
+_Static_assert(sizeof(((RuntimeCapability *)0)->channel) == 8, "layout: sizeof(((RuntimeCapability *)0)->channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeCapability *)0)->channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeCapability *)0)->channel)");
+_Static_assert(offsetof(RuntimeCapability, owner) == 8, "layout: offsetof(RuntimeCapability, owner)");
+_Static_assert(sizeof(((RuntimeCapability *)0)->owner) == 8, "layout: sizeof(((RuntimeCapability *)0)->owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeCapability *)0)->owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeCapability *)0)->owner)");
+_Static_assert(offsetof(RuntimeCapability, token) == 16, "layout: offsetof(RuntimeCapability, token)");
+_Static_assert(sizeof(((RuntimeCapability *)0)->token) == 8, "layout: sizeof(((RuntimeCapability *)0)->token)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeCapability *)0)->token) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeCapability *)0)->token)");
+_Static_assert(sizeof(ListNode) == 8, "layout: sizeof(ListNode)");
+_Static_assert(_Alignof(ListNode) == 8, "layout: _Alignof(ListNode)");
+_Static_assert(offsetof(ListNode, height) == 0, "layout: offsetof(ListNode, height)");
+_Static_assert(sizeof(((ListNode *)0)->height) == 4, "layout: sizeof(((ListNode *)0)->height)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ListNode *)0)->height) == 2, "layout: CHIMI_LAYOUT_CLASS(((ListNode *)0)->height)");
+_Static_assert(offsetof(ListNode, count) == 4, "layout: offsetof(ListNode, count)");
+_Static_assert(sizeof(((ListNode *)0)->count) == 4, "layout: sizeof(((ListNode *)0)->count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ListNode *)0)->count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ListNode *)0)->count)");
+_Static_assert(offsetof(ListNode, slots) == 8, "layout: offsetof(ListNode, slots)");
+_Static_assert(sizeof(ListVector) == 24, "layout: sizeof(ListVector)");
+_Static_assert(offsetof(ListVector, root) == 0, "layout: offsetof(ListVector, root)");
+_Static_assert(sizeof(((ListVector *)0)->root) == 8, "layout: sizeof(((ListVector *)0)->root)");
+_Static_assert(offsetof(ListVector, tail) == 8, "layout: offsetof(ListVector, tail)");
+_Static_assert(sizeof(((ListVector *)0)->tail) == 8, "layout: sizeof(((ListVector *)0)->tail)");
+_Static_assert(offsetof(ListVector, length) == 16, "layout: offsetof(ListVector, length)");
+_Static_assert(sizeof(((ListVector *)0)->length) == 4, "layout: sizeof(((ListVector *)0)->length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ListVector *)0)->length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ListVector *)0)->length)");
+_Static_assert(sizeof(ChimiOrigin) == 20, "layout: sizeof(ChimiOrigin)");
+_Static_assert(offsetof(ChimiOrigin, file_id) == 0, "layout: offsetof(ChimiOrigin, file_id)");
+_Static_assert(sizeof(((ChimiOrigin *)0)->file_id) == 4, "layout: sizeof(((ChimiOrigin *)0)->file_id)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->file_id) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->file_id)");
+_Static_assert(offsetof(ChimiOrigin, semantic_id) == 4, "layout: offsetof(ChimiOrigin, semantic_id)");
+_Static_assert(sizeof(((ChimiOrigin *)0)->semantic_id) == 4, "layout: sizeof(((ChimiOrigin *)0)->semantic_id)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->semantic_id) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->semantic_id)");
+_Static_assert(offsetof(ChimiOrigin, start) == 8, "layout: offsetof(ChimiOrigin, start)");
+_Static_assert(sizeof(((ChimiOrigin *)0)->start) == 4, "layout: sizeof(((ChimiOrigin *)0)->start)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->start) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->start)");
+_Static_assert(offsetof(ChimiOrigin, end) == 12, "layout: offsetof(ChimiOrigin, end)");
+_Static_assert(sizeof(((ChimiOrigin *)0)->end) == 4, "layout: sizeof(((ChimiOrigin *)0)->end)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->end) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->end)");
+_Static_assert(offsetof(ChimiOrigin, location) == 16, "layout: offsetof(ChimiOrigin, location)");
+_Static_assert(sizeof(((ChimiOrigin *)0)->location) == 4, "layout: sizeof(((ChimiOrigin *)0)->location)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->location) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiOrigin *)0)->location)");
+_Static_assert(sizeof(ChimiConstantValue) == 24, "layout: sizeof(ChimiConstantValue)");
+_Static_assert(offsetof(ChimiConstantValue, kind) == 0, "layout: offsetof(ChimiConstantValue, kind)");
+_Static_assert(sizeof(((ChimiConstantValue *)0)->kind) == 4, "layout: sizeof(((ChimiConstantValue *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->kind)");
+_Static_assert(offsetof(ChimiConstantValue, a) == 4, "layout: offsetof(ChimiConstantValue, a)");
+_Static_assert(sizeof(((ChimiConstantValue *)0)->a) == 4, "layout: sizeof(((ChimiConstantValue *)0)->a)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->a) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->a)");
+_Static_assert(offsetof(ChimiConstantValue, offset) == 8, "layout: offsetof(ChimiConstantValue, offset)");
+_Static_assert(sizeof(((ChimiConstantValue *)0)->offset) == 4, "layout: sizeof(((ChimiConstantValue *)0)->offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->offset)");
+_Static_assert(offsetof(ChimiConstantValue, length) == 12, "layout: offsetof(ChimiConstantValue, length)");
+_Static_assert(sizeof(((ChimiConstantValue *)0)->length) == 4, "layout: sizeof(((ChimiConstantValue *)0)->length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->length)");
+_Static_assert(offsetof(ChimiConstantValue, integer) == 16, "layout: offsetof(ChimiConstantValue, integer)");
+_Static_assert(sizeof(((ChimiConstantValue *)0)->integer) == 8, "layout: sizeof(((ChimiConstantValue *)0)->integer)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->integer) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstantValue *)0)->integer)");
+_Static_assert(CHIMI_CONSTANT_VOID == 0, "layout: CHIMI_CONSTANT_VOID");
+_Static_assert(CHIMI_CONSTANT_INTEGER == 1, "layout: CHIMI_CONSTANT_INTEGER");
+_Static_assert(CHIMI_CONSTANT_FLOAT == 2, "layout: CHIMI_CONSTANT_FLOAT");
+_Static_assert(CHIMI_CONSTANT_TEXT == 3, "layout: CHIMI_CONSTANT_TEXT");
+_Static_assert(CHIMI_CONSTANT_BOOLEAN == 4, "layout: CHIMI_CONSTANT_BOOLEAN");
+_Static_assert(CHIMI_CONSTANT_LIST == 5, "layout: CHIMI_CONSTANT_LIST");
+_Static_assert(CHIMI_CONSTANT_RECORD == 6, "layout: CHIMI_CONSTANT_RECORD");
+_Static_assert(CHIMI_CONSTANT_CONSTRUCTED == 7, "layout: CHIMI_CONSTANT_CONSTRUCTED");
+_Static_assert(CHIMI_CONSTANT_MAP == 8, "layout: CHIMI_CONSTANT_MAP");
+_Static_assert(CHIMI_CONSTANT_JSON_NUMBER == 9, "layout: CHIMI_CONSTANT_JSON_NUMBER");
+_Static_assert(CHIMI_CONSTANT_DECLARED == 10, "layout: CHIMI_CONSTANT_DECLARED");
+_Static_assert(CHIMI_CONSTANT_INTRINSIC == 11, "layout: CHIMI_CONSTANT_INTRINSIC");
+_Static_assert(CHIMI_CONSTANT_CONSTRUCTOR == 12, "layout: CHIMI_CONSTANT_CONSTRUCTOR");
+_Static_assert(CHIMI_CONSTANT_CLOSURE == 13, "layout: CHIMI_CONSTANT_CLOSURE");
+_Static_assert(CHIMI_CONSTANT_TUPLE == 14, "layout: CHIMI_CONSTANT_TUPLE");
+_Static_assert(CHIMI_CONSTANT_RANGE == 15, "layout: CHIMI_CONSTANT_RANGE");
+_Static_assert(CHIMI_CONSTANT_DURATION == 16, "layout: CHIMI_CONSTANT_DURATION");
+_Static_assert(CHIMI_CONSTANT_PROCESS_ADDRESS == 17, "layout: CHIMI_CONSTANT_PROCESS_ADDRESS");
+_Static_assert(CHIMI_CONSTANT_DECIMAL == 18, "layout: CHIMI_CONSTANT_DECIMAL");
+_Static_assert(CHIMI_CONSTANT_SET == 19, "layout: CHIMI_CONSTANT_SET");
+_Static_assert(CHIMI_CONSTANT_BYTES == 20, "layout: CHIMI_CONSTANT_BYTES");
+_Static_assert(sizeof(ChimiNode) == 40, "layout: sizeof(ChimiNode)");
+_Static_assert(offsetof(ChimiNode, origin) == 0, "layout: offsetof(ChimiNode, origin)");
+_Static_assert(sizeof(((ChimiNode *)0)->origin) == 4, "layout: sizeof(((ChimiNode *)0)->origin)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->origin) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->origin)");
+_Static_assert(offsetof(ChimiNode, a) == 4, "layout: offsetof(ChimiNode, a)");
+_Static_assert(sizeof(((ChimiNode *)0)->a) == 4, "layout: sizeof(((ChimiNode *)0)->a)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->a) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->a)");
+_Static_assert(offsetof(ChimiNode, b) == 8, "layout: offsetof(ChimiNode, b)");
+_Static_assert(sizeof(((ChimiNode *)0)->b) == 4, "layout: sizeof(((ChimiNode *)0)->b)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->b) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->b)");
+_Static_assert(offsetof(ChimiNode, c) == 12, "layout: offsetof(ChimiNode, c)");
+_Static_assert(sizeof(((ChimiNode *)0)->c) == 4, "layout: sizeof(((ChimiNode *)0)->c)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->c) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->c)");
+_Static_assert(offsetof(ChimiNode, d) == 16, "layout: offsetof(ChimiNode, d)");
+_Static_assert(sizeof(((ChimiNode *)0)->d) == 4, "layout: sizeof(((ChimiNode *)0)->d)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->d) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->d)");
+_Static_assert(offsetof(ChimiNode, offset) == 20, "layout: offsetof(ChimiNode, offset)");
+_Static_assert(sizeof(((ChimiNode *)0)->offset) == 4, "layout: sizeof(((ChimiNode *)0)->offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->offset)");
+_Static_assert(offsetof(ChimiNode, length) == 24, "layout: offsetof(ChimiNode, length)");
+_Static_assert(sizeof(((ChimiNode *)0)->length) == 4, "layout: sizeof(((ChimiNode *)0)->length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->length)");
+_Static_assert(offsetof(ChimiNode, integer) == 32, "layout: offsetof(ChimiNode, integer)");
+_Static_assert(sizeof(((ChimiNode *)0)->integer) == 8, "layout: sizeof(((ChimiNode *)0)->integer)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->integer) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiNode *)0)->integer)");
+_Static_assert(sizeof(ChimiInjectedSignal) == 16, "layout: sizeof(ChimiInjectedSignal)");
+_Static_assert(offsetof(ChimiInjectedSignal, code) == 0, "layout: offsetof(ChimiInjectedSignal, code)");
+_Static_assert(sizeof(((ChimiInjectedSignal *)0)->code) == 4, "layout: sizeof(((ChimiInjectedSignal *)0)->code)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiInjectedSignal *)0)->code) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiInjectedSignal *)0)->code)");
+_Static_assert(offsetof(ChimiInjectedSignal, at) == 8, "layout: offsetof(ChimiInjectedSignal, at)");
+_Static_assert(sizeof(((ChimiInjectedSignal *)0)->at) == 8, "layout: sizeof(((ChimiInjectedSignal *)0)->at)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiInjectedSignal *)0)->at) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiInjectedSignal *)0)->at)");
+_Static_assert(sizeof(ChimiRuntime) == 1216, "layout: sizeof(ChimiRuntime)");
+_Static_assert(offsetof(ChimiRuntime, execution_id) == 0, "layout: offsetof(ChimiRuntime, execution_id)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->execution_id) == 8, "layout: sizeof(((ChimiRuntime *)0)->execution_id)");
+_Static_assert(offsetof(ChimiRuntime, computation) == 8, "layout: offsetof(ChimiRuntime, computation)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->computation) == 8, "layout: sizeof(((ChimiRuntime *)0)->computation)");
+_Static_assert(offsetof(ChimiRuntime, full_trace) == 16, "layout: offsetof(ChimiRuntime, full_trace)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->full_trace) == 1, "layout: sizeof(((ChimiRuntime *)0)->full_trace)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->full_trace) == 3, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->full_trace)");
+_Static_assert(offsetof(ChimiRuntime, virtual_clock) == 17, "layout: offsetof(ChimiRuntime, virtual_clock)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->virtual_clock) == 1, "layout: sizeof(((ChimiRuntime *)0)->virtual_clock)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->virtual_clock) == 3, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->virtual_clock)");
+_Static_assert(offsetof(ChimiRuntime, carriers) == 20, "layout: offsetof(ChimiRuntime, carriers)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->carriers) == 4, "layout: sizeof(((ChimiRuntime *)0)->carriers)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->carriers) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->carriers)");
+_Static_assert(offsetof(ChimiRuntime, clock_start) == 24, "layout: offsetof(ChimiRuntime, clock_start)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->clock_start) == 8, "layout: sizeof(((ChimiRuntime *)0)->clock_start)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->clock_start) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->clock_start)");
+_Static_assert(offsetof(ChimiRuntime, start_unix_ns) == 32, "layout: offsetof(ChimiRuntime, start_unix_ns)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->start_unix_ns) == 8, "layout: sizeof(((ChimiRuntime *)0)->start_unix_ns)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->start_unix_ns) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->start_unix_ns)");
+_Static_assert(offsetof(ChimiRuntime, deadlock_waiters) == 40, "layout: offsetof(ChimiRuntime, deadlock_waiters)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->deadlock_waiters) == 8, "layout: sizeof(((ChimiRuntime *)0)->deadlock_waiters)");
+_Static_assert(offsetof(ChimiRuntime, last_defect_incarnation) == 48, "layout: offsetof(ChimiRuntime, last_defect_incarnation)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->last_defect_incarnation) == 8, "layout: sizeof(((ChimiRuntime *)0)->last_defect_incarnation)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->last_defect_incarnation) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->last_defect_incarnation)");
+_Static_assert(offsetof(ChimiRuntime, last_defect_membership) == 56, "layout: offsetof(ChimiRuntime, last_defect_membership)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->last_defect_membership) == 8, "layout: sizeof(((ChimiRuntime *)0)->last_defect_membership)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->last_defect_membership) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->last_defect_membership)");
+_Static_assert(offsetof(ChimiRuntime, last_defect_message) == 64, "layout: offsetof(ChimiRuntime, last_defect_message)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->last_defect_message) == 8, "layout: sizeof(((ChimiRuntime *)0)->last_defect_message)");
+_Static_assert(offsetof(ChimiRuntime, process_defect_count) == 72, "layout: offsetof(ChimiRuntime, process_defect_count)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->process_defect_count) == 8, "layout: sizeof(((ChimiRuntime *)0)->process_defect_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->process_defect_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->process_defect_count)");
+_Static_assert(offsetof(ChimiRuntime, capability_violations) == 80, "layout: offsetof(ChimiRuntime, capability_violations)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->capability_violations) == 8, "layout: sizeof(((ChimiRuntime *)0)->capability_violations)");
+_Static_assert(offsetof(ChimiRuntime, cancel) == 88, "layout: offsetof(ChimiRuntime, cancel)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->cancel) == 4, "layout: sizeof(((ChimiRuntime *)0)->cancel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->cancel) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->cancel)");
+_Static_assert(offsetof(ChimiRuntime, injected_signal) == 92, "layout: offsetof(ChimiRuntime, injected_signal)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->injected_signal) == 4, "layout: sizeof(((ChimiRuntime *)0)->injected_signal)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->injected_signal) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->injected_signal)");
+_Static_assert(offsetof(ChimiRuntime, injected_signal_at) == 96, "layout: offsetof(ChimiRuntime, injected_signal_at)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->injected_signal_at) == 8, "layout: sizeof(((ChimiRuntime *)0)->injected_signal_at)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->injected_signal_at) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->injected_signal_at)");
+_Static_assert(offsetof(ChimiRuntime, injected_user_signals) == 104, "layout: offsetof(ChimiRuntime, injected_user_signals)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->injected_user_signals) == 1024, "layout: sizeof(((ChimiRuntime *)0)->injected_user_signals)");
+_Static_assert(offsetof(ChimiRuntime, injected_user_signal_count) == 1128, "layout: offsetof(ChimiRuntime, injected_user_signal_count)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->injected_user_signal_count) == 8, "layout: sizeof(((ChimiRuntime *)0)->injected_user_signal_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->injected_user_signal_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->injected_user_signal_count)");
+_Static_assert(offsetof(ChimiRuntime, silent) == 1136, "layout: offsetof(ChimiRuntime, silent)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->silent) == 1, "layout: sizeof(((ChimiRuntime *)0)->silent)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->silent) == 3, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->silent)");
+_Static_assert(offsetof(ChimiRuntime, telemetry) == 1144, "layout: offsetof(ChimiRuntime, telemetry)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->telemetry) == 8, "layout: sizeof(((ChimiRuntime *)0)->telemetry)");
+_Static_assert(offsetof(ChimiRuntime, outcome) == 1152, "layout: offsetof(ChimiRuntime, outcome)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->outcome) == 8, "layout: sizeof(((ChimiRuntime *)0)->outcome)");
+_Static_assert(offsetof(ChimiRuntime, max_line_bytes) == 1160, "layout: offsetof(ChimiRuntime, max_line_bytes)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->max_line_bytes) == 4, "layout: sizeof(((ChimiRuntime *)0)->max_line_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->max_line_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->max_line_bytes)");
+_Static_assert(offsetof(ChimiRuntime, log_level) == 1168, "layout: offsetof(ChimiRuntime, log_level)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->log_level) == 8, "layout: sizeof(((ChimiRuntime *)0)->log_level)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->log_level) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->log_level)");
+_Static_assert(offsetof(ChimiRuntime, log_file) == 1176, "layout: offsetof(ChimiRuntime, log_file)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->log_file) == 8, "layout: sizeof(((ChimiRuntime *)0)->log_file)");
+_Static_assert(offsetof(ChimiRuntime, metrics_file) == 1184, "layout: offsetof(ChimiRuntime, metrics_file)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->metrics_file) == 8, "layout: sizeof(((ChimiRuntime *)0)->metrics_file)");
+_Static_assert(offsetof(ChimiRuntime, next_sequence) == 1192, "layout: offsetof(ChimiRuntime, next_sequence)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->next_sequence) == 8, "layout: sizeof(((ChimiRuntime *)0)->next_sequence)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->next_sequence) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->next_sequence)");
+_Static_assert(offsetof(ChimiRuntime, next_span) == 1200, "layout: offsetof(ChimiRuntime, next_span)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->next_span) == 8, "layout: sizeof(((ChimiRuntime *)0)->next_span)");
+_Static_assert(offsetof(ChimiRuntime, trace_events_constructed) == 1208, "layout: offsetof(ChimiRuntime, trace_events_constructed)");
+_Static_assert(sizeof(((ChimiRuntime *)0)->trace_events_constructed) == 8, "layout: sizeof(((ChimiRuntime *)0)->trace_events_constructed)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->trace_events_constructed) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRuntime *)0)->trace_events_constructed)");
+_Static_assert(sizeof(ChimiSchedulerTraceEvent) == 144, "layout: sizeof(ChimiSchedulerTraceEvent)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, family) == 0, "layout: offsetof(ChimiSchedulerTraceEvent, family)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->family) == 4, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->family)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->family) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->family)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, kind) == 4, "layout: offsetof(ChimiSchedulerTraceEvent, kind)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->kind) == 4, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->kind)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, sequence) == 8, "layout: offsetof(ChimiSchedulerTraceEvent, sequence)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->sequence) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->sequence)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->sequence) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->sequence)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, task) == 16, "layout: offsetof(ChimiSchedulerTraceEvent, task)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->task) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->task)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->task) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->task)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, parent) == 24, "layout: offsetof(ChimiSchedulerTraceEvent, parent)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->parent) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->parent)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->parent) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->parent)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, cause) == 32, "layout: offsetof(ChimiSchedulerTraceEvent, cause)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->cause) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->cause)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->cause) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->cause)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, channel) == 40, "layout: offsetof(ChimiSchedulerTraceEvent, channel)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->channel) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->channel)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, capacity) == 48, "layout: offsetof(ChimiSchedulerTraceEvent, capacity)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->capacity) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->capacity)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->capacity) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->capacity)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, queue_depth) == 56, "layout: offsetof(ChimiSchedulerTraceEvent, queue_depth)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->queue_depth) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->queue_depth)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->queue_depth) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->queue_depth)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, waiter_depth) == 64, "layout: offsetof(ChimiSchedulerTraceEvent, waiter_depth)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->waiter_depth) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->waiter_depth)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->waiter_depth) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->waiter_depth)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, discard_count) == 72, "layout: offsetof(ChimiSchedulerTraceEvent, discard_count)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->discard_count) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->discard_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->discard_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->discard_count)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, supervisor) == 80, "layout: offsetof(ChimiSchedulerTraceEvent, supervisor)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->supervisor) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->supervisor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->supervisor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->supervisor)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, membership) == 88, "layout: offsetof(ChimiSchedulerTraceEvent, membership)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->membership) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->membership)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->membership) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->membership)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, incarnation) == 96, "layout: offsetof(ChimiSchedulerTraceEvent, incarnation)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->incarnation) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->incarnation)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->incarnation) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->incarnation)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, name) == 104, "layout: offsetof(ChimiSchedulerTraceEvent, name)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->name) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->name)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, parent_supervisor) == 112, "layout: offsetof(ChimiSchedulerTraceEvent, parent_supervisor)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->parent_supervisor) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->parent_supervisor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->parent_supervisor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->parent_supervisor)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, attempts_in_window) == 120, "layout: offsetof(ChimiSchedulerTraceEvent, attempts_in_window)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->attempts_in_window) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->attempts_in_window)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->attempts_in_window) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->attempts_in_window)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, time) == 128, "layout: offsetof(ChimiSchedulerTraceEvent, time)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->time) == 8, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->time)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->time) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->time)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, address_kind) == 136, "layout: offsetof(ChimiSchedulerTraceEvent, address_kind)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->address_kind) == 4, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->address_kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->address_kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->address_kind)");
+_Static_assert(offsetof(ChimiSchedulerTraceEvent, outcome) == 140, "layout: offsetof(ChimiSchedulerTraceEvent, outcome)");
+_Static_assert(sizeof(((ChimiSchedulerTraceEvent *)0)->outcome) == 4, "layout: sizeof(((ChimiSchedulerTraceEvent *)0)->outcome)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->outcome) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerTraceEvent *)0)->outcome)");
+_Static_assert(CHIMI_MAX_INJECTED_SIGNALS == 64, "layout: CHIMI_MAX_INJECTED_SIGNALS");
+_Static_assert(sizeof(ChimiRunnerOptions) == 72, "layout: sizeof(ChimiRunnerOptions)");
+_Static_assert(offsetof(ChimiRunnerOptions, telemetry_path) == 0, "layout: offsetof(ChimiRunnerOptions, telemetry_path)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->telemetry_path) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->telemetry_path)");
+_Static_assert(offsetof(ChimiRunnerOptions, outcome_path) == 8, "layout: offsetof(ChimiRunnerOptions, outcome_path)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->outcome_path) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->outcome_path)");
+_Static_assert(offsetof(ChimiRunnerOptions, memory_report_path) == 16, "layout: offsetof(ChimiRunnerOptions, memory_report_path)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->memory_report_path) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->memory_report_path)");
+_Static_assert(offsetof(ChimiRunnerOptions, profile_path) == 24, "layout: offsetof(ChimiRunnerOptions, profile_path)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->profile_path) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->profile_path)");
+_Static_assert(offsetof(ChimiRunnerOptions, log_path) == 32, "layout: offsetof(ChimiRunnerOptions, log_path)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->log_path) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->log_path)");
+_Static_assert(offsetof(ChimiRunnerOptions, metrics_path) == 40, "layout: offsetof(ChimiRunnerOptions, metrics_path)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->metrics_path) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->metrics_path)");
+_Static_assert(offsetof(ChimiRunnerOptions, test_index) == 48, "layout: offsetof(ChimiRunnerOptions, test_index)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->test_index) == 8, "layout: sizeof(((ChimiRunnerOptions *)0)->test_index)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->test_index) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->test_index)");
+_Static_assert(offsetof(ChimiRunnerOptions, benchmark_repeats) == 56, "layout: offsetof(ChimiRunnerOptions, benchmark_repeats)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->benchmark_repeats) == 4, "layout: sizeof(((ChimiRunnerOptions *)0)->benchmark_repeats)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->benchmark_repeats) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->benchmark_repeats)");
+_Static_assert(offsetof(ChimiRunnerOptions, first_argument) == 60, "layout: offsetof(ChimiRunnerOptions, first_argument)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->first_argument) == 4, "layout: sizeof(((ChimiRunnerOptions *)0)->first_argument)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->first_argument) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->first_argument)");
+_Static_assert(offsetof(ChimiRunnerOptions, carriers_given) == 64, "layout: offsetof(ChimiRunnerOptions, carriers_given)");
+_Static_assert(sizeof(((ChimiRunnerOptions *)0)->carriers_given) == 1, "layout: sizeof(((ChimiRunnerOptions *)0)->carriers_given)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->carriers_given) == 3, "layout: CHIMI_LAYOUT_CLASS(((ChimiRunnerOptions *)0)->carriers_given)");
+_Static_assert(CARRIERS_MAX == 256, "layout: CARRIERS_MAX");
+_Static_assert(CHIMI_SCHEDULER_TRACE_TASK == 1, "layout: CHIMI_SCHEDULER_TRACE_TASK");
+_Static_assert(CHIMI_SCHEDULER_TRACE_CHANNEL == 2, "layout: CHIMI_SCHEDULER_TRACE_CHANNEL");
+_Static_assert(CHIMI_SCHEDULER_TRACE_PROCESS == 3, "layout: CHIMI_SCHEDULER_TRACE_PROCESS");
+_Static_assert(CHIMI_SCHEDULER_TRACE_CLOCK == 4, "layout: CHIMI_SCHEDULER_TRACE_CLOCK");
+_Static_assert(CHIMI_PROCESS_TRACE_ADMISSION_REJECTED == 2, "layout: CHIMI_PROCESS_TRACE_ADMISSION_REJECTED");
+_Static_assert(CHIMI_PROCESS_TRACE_TERMINATED == 3, "layout: CHIMI_PROCESS_TRACE_TERMINATED");
+_Static_assert(CHIMI_PROCESS_TRACE_SEND == 9, "layout: CHIMI_PROCESS_TRACE_SEND");
+_Static_assert(CHIMI_PROCESS_CAUSE_DEFECTED == 3, "layout: CHIMI_PROCESS_CAUSE_DEFECTED");
+_Static_assert(CHIMI_PROCESS_DEFECT_STACK_OVERFLOW == 1, "layout: CHIMI_PROCESS_DEFECT_STACK_OVERFLOW");
+_Static_assert(CHIMI_CLOCK_TRACE_SELECT_COMMITTED == 8, "layout: CHIMI_CLOCK_TRACE_SELECT_COMMITTED");
+_Static_assert(CHIMI_ADDRESS_NAMED == 1, "layout: CHIMI_ADDRESS_NAMED");
+_Static_assert(CHIMI_ADDRESS_DIRECT == 2, "layout: CHIMI_ADDRESS_DIRECT");
+_Static_assert(sizeof(ChimiBindingType) == 16, "layout: sizeof(ChimiBindingType)");
+_Static_assert(offsetof(ChimiBindingType, name) == 0, "layout: offsetof(ChimiBindingType, name)");
+_Static_assert(sizeof(((ChimiBindingType *)0)->name) == 8, "layout: sizeof(((ChimiBindingType *)0)->name)");
+_Static_assert(offsetof(ChimiBindingType, release) == 8, "layout: offsetof(ChimiBindingType, release)");
+_Static_assert(sizeof(((ChimiBindingType *)0)->release) == 8, "layout: sizeof(((ChimiBindingType *)0)->release)");
+_Static_assert(sizeof(ChimiBinding) == 16, "layout: sizeof(ChimiBinding)");
+_Static_assert(offsetof(ChimiBinding, name) == 0, "layout: offsetof(ChimiBinding, name)");
+_Static_assert(sizeof(((ChimiBinding *)0)->name) == 8, "layout: sizeof(((ChimiBinding *)0)->name)");
+_Static_assert(offsetof(ChimiBinding, function) == 8, "layout: offsetof(ChimiBinding, function)");
+_Static_assert(sizeof(((ChimiBinding *)0)->function) == 8, "layout: sizeof(((ChimiBinding *)0)->function)");
+_Static_assert(sizeof(ChimiBindingCall) == 32, "layout: sizeof(ChimiBindingCall)");
+_Static_assert(offsetof(ChimiBindingCall, runtime) == 0, "layout: offsetof(ChimiBindingCall, runtime)");
+_Static_assert(sizeof(((ChimiBindingCall *)0)->runtime) == 8, "layout: sizeof(((ChimiBindingCall *)0)->runtime)");
+_Static_assert(offsetof(ChimiBindingCall, arguments) == 8, "layout: offsetof(ChimiBindingCall, arguments)");
+_Static_assert(sizeof(((ChimiBindingCall *)0)->arguments) == 8, "layout: sizeof(((ChimiBindingCall *)0)->arguments)");
+_Static_assert(offsetof(ChimiBindingCall, argument_count) == 16, "layout: offsetof(ChimiBindingCall, argument_count)");
+_Static_assert(sizeof(((ChimiBindingCall *)0)->argument_count) == 4, "layout: sizeof(((ChimiBindingCall *)0)->argument_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiBindingCall *)0)->argument_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiBindingCall *)0)->argument_count)");
+_Static_assert(offsetof(ChimiBindingCall, call_node) == 20, "layout: offsetof(ChimiBindingCall, call_node)");
+_Static_assert(sizeof(((ChimiBindingCall *)0)->call_node) == 4, "layout: sizeof(((ChimiBindingCall *)0)->call_node)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiBindingCall *)0)->call_node) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiBindingCall *)0)->call_node)");
+_Static_assert(offsetof(ChimiBindingCall, held) == 24, "layout: offsetof(ChimiBindingCall, held)");
+_Static_assert(sizeof(((ChimiBindingCall *)0)->held) == 8, "layout: sizeof(((ChimiBindingCall *)0)->held)");
+_Static_assert(sizeof(ChimiSymbol) == 40, "layout: sizeof(ChimiSymbol)");
+_Static_assert(offsetof(ChimiSymbol, kind) == 0, "layout: offsetof(ChimiSymbol, kind)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->kind) == 4, "layout: sizeof(((ChimiSymbol *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->kind)");
+_Static_assert(offsetof(ChimiSymbol, name) == 4, "layout: offsetof(ChimiSymbol, name)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->name) == 4, "layout: sizeof(((ChimiSymbol *)0)->name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->name)");
+_Static_assert(offsetof(ChimiSymbol, function) == 8, "layout: offsetof(ChimiSymbol, function)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->function) == 4, "layout: sizeof(((ChimiSymbol *)0)->function)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->function) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->function)");
+_Static_assert(offsetof(ChimiSymbol, constant) == 12, "layout: offsetof(ChimiSymbol, constant)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->constant) == 4, "layout: sizeof(((ChimiSymbol *)0)->constant)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->constant) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->constant)");
+_Static_assert(offsetof(ChimiSymbol, constructor) == 16, "layout: offsetof(ChimiSymbol, constructor)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->constructor) == 4, "layout: sizeof(((ChimiSymbol *)0)->constructor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->constructor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->constructor)");
+_Static_assert(offsetof(ChimiSymbol, intrinsic) == 20, "layout: offsetof(ChimiSymbol, intrinsic)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->intrinsic) == 4, "layout: sizeof(((ChimiSymbol *)0)->intrinsic)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->intrinsic) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->intrinsic)");
+_Static_assert(offsetof(ChimiSymbol, standard_constructor) == 24, "layout: offsetof(ChimiSymbol, standard_constructor)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->standard_constructor) == 4, "layout: sizeof(((ChimiSymbol *)0)->standard_constructor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->standard_constructor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->standard_constructor)");
+_Static_assert(offsetof(ChimiSymbol, standard_type) == 28, "layout: offsetof(ChimiSymbol, standard_type)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->standard_type) == 4, "layout: sizeof(((ChimiSymbol *)0)->standard_type)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->standard_type) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->standard_type)");
+_Static_assert(offsetof(ChimiSymbol, environment_slot) == 32, "layout: offsetof(ChimiSymbol, environment_slot)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->environment_slot) == 4, "layout: sizeof(((ChimiSymbol *)0)->environment_slot)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->environment_slot) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->environment_slot)");
+_Static_assert(offsetof(ChimiSymbol, binding) == 36, "layout: offsetof(ChimiSymbol, binding)");
+_Static_assert(sizeof(((ChimiSymbol *)0)->binding) == 4, "layout: sizeof(((ChimiSymbol *)0)->binding)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->binding) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSymbol *)0)->binding)");
+_Static_assert(sizeof(ChimiFunction) == 20, "layout: sizeof(ChimiFunction)");
+_Static_assert(offsetof(ChimiFunction, symbol) == 0, "layout: offsetof(ChimiFunction, symbol)");
+_Static_assert(sizeof(((ChimiFunction *)0)->symbol) == 4, "layout: sizeof(((ChimiFunction *)0)->symbol)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->symbol) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->symbol)");
+_Static_assert(offsetof(ChimiFunction, body) == 4, "layout: offsetof(ChimiFunction, body)");
+_Static_assert(sizeof(((ChimiFunction *)0)->body) == 4, "layout: sizeof(((ChimiFunction *)0)->body)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->body) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->body)");
+_Static_assert(offsetof(ChimiFunction, parameters_offset) == 8, "layout: offsetof(ChimiFunction, parameters_offset)");
+_Static_assert(sizeof(((ChimiFunction *)0)->parameters_offset) == 4, "layout: sizeof(((ChimiFunction *)0)->parameters_offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->parameters_offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->parameters_offset)");
+_Static_assert(offsetof(ChimiFunction, parameters_length) == 12, "layout: offsetof(ChimiFunction, parameters_length)");
+_Static_assert(sizeof(((ChimiFunction *)0)->parameters_length) == 4, "layout: sizeof(((ChimiFunction *)0)->parameters_length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->parameters_length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->parameters_length)");
+_Static_assert(offsetof(ChimiFunction, local_count) == 16, "layout: offsetof(ChimiFunction, local_count)");
+_Static_assert(sizeof(((ChimiFunction *)0)->local_count) == 4, "layout: sizeof(((ChimiFunction *)0)->local_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->local_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiFunction *)0)->local_count)");
+_Static_assert(sizeof(ChimiNamedNode) == 8, "layout: sizeof(ChimiNamedNode)");
+_Static_assert(offsetof(ChimiNamedNode, name) == 0, "layout: offsetof(ChimiNamedNode, name)");
+_Static_assert(sizeof(((ChimiNamedNode *)0)->name) == 4, "layout: sizeof(((ChimiNamedNode *)0)->name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNamedNode *)0)->name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNamedNode *)0)->name)");
+_Static_assert(offsetof(ChimiNamedNode, node) == 4, "layout: offsetof(ChimiNamedNode, node)");
+_Static_assert(sizeof(((ChimiNamedNode *)0)->node) == 4, "layout: sizeof(((ChimiNamedNode *)0)->node)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiNamedNode *)0)->node) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiNamedNode *)0)->node)");
+_Static_assert(sizeof(ChimiStep) == 12, "layout: sizeof(ChimiStep)");
+_Static_assert(offsetof(ChimiStep, kind) == 0, "layout: offsetof(ChimiStep, kind)");
+_Static_assert(sizeof(((ChimiStep *)0)->kind) == 4, "layout: sizeof(((ChimiStep *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiStep *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiStep *)0)->kind)");
+_Static_assert(offsetof(ChimiStep, symbol) == 4, "layout: offsetof(ChimiStep, symbol)");
+_Static_assert(sizeof(((ChimiStep *)0)->symbol) == 4, "layout: sizeof(((ChimiStep *)0)->symbol)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiStep *)0)->symbol) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiStep *)0)->symbol)");
+_Static_assert(offsetof(ChimiStep, node) == 8, "layout: offsetof(ChimiStep, node)");
+_Static_assert(sizeof(((ChimiStep *)0)->node) == 4, "layout: sizeof(((ChimiStep *)0)->node)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiStep *)0)->node) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiStep *)0)->node)");
+_Static_assert(sizeof(ChimiArm) == 24, "layout: sizeof(ChimiArm)");
+_Static_assert(offsetof(ChimiArm, patterns_offset) == 0, "layout: offsetof(ChimiArm, patterns_offset)");
+_Static_assert(sizeof(((ChimiArm *)0)->patterns_offset) == 4, "layout: sizeof(((ChimiArm *)0)->patterns_offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->patterns_offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->patterns_offset)");
+_Static_assert(offsetof(ChimiArm, patterns_length) == 4, "layout: offsetof(ChimiArm, patterns_length)");
+_Static_assert(sizeof(((ChimiArm *)0)->patterns_length) == 4, "layout: sizeof(((ChimiArm *)0)->patterns_length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->patterns_length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->patterns_length)");
+_Static_assert(offsetof(ChimiArm, guard) == 8, "layout: offsetof(ChimiArm, guard)");
+_Static_assert(sizeof(((ChimiArm *)0)->guard) == 4, "layout: sizeof(((ChimiArm *)0)->guard)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->guard) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->guard)");
+_Static_assert(offsetof(ChimiArm, body) == 12, "layout: offsetof(ChimiArm, body)");
+_Static_assert(sizeof(((ChimiArm *)0)->body) == 4, "layout: sizeof(((ChimiArm *)0)->body)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->body) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->body)");
+_Static_assert(offsetof(ChimiArm, cause_subject) == 16, "layout: offsetof(ChimiArm, cause_subject)");
+_Static_assert(sizeof(((ChimiArm *)0)->cause_subject) == 4, "layout: sizeof(((ChimiArm *)0)->cause_subject)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->cause_subject) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->cause_subject)");
+_Static_assert(offsetof(ChimiArm, cause_local) == 20, "layout: offsetof(ChimiArm, cause_local)");
+_Static_assert(sizeof(((ChimiArm *)0)->cause_local) == 4, "layout: sizeof(((ChimiArm *)0)->cause_local)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->cause_local) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiArm *)0)->cause_local)");
+_Static_assert(sizeof(ChimiSchedulerRequest) == 64, "layout: sizeof(ChimiSchedulerRequest)");
+_Static_assert(offsetof(ChimiSchedulerRequest, kind) == 0, "layout: offsetof(ChimiSchedulerRequest, kind)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->kind) == 4, "layout: sizeof(((ChimiSchedulerRequest *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->kind)");
+_Static_assert(offsetof(ChimiSchedulerRequest, status) == 4, "layout: offsetof(ChimiSchedulerRequest, status)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->status) == 4, "layout: sizeof(((ChimiSchedulerRequest *)0)->status)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->status) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->status)");
+_Static_assert(offsetof(ChimiSchedulerRequest, task) == 8, "layout: offsetof(ChimiSchedulerRequest, task)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->task) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->task)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->task) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->task)");
+_Static_assert(offsetof(ChimiSchedulerRequest, channel) == 16, "layout: offsetof(ChimiSchedulerRequest, channel)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->channel) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->channel)");
+_Static_assert(offsetof(ChimiSchedulerRequest, owner) == 24, "layout: offsetof(ChimiSchedulerRequest, owner)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->owner) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->owner)");
+_Static_assert(offsetof(ChimiSchedulerRequest, token) == 32, "layout: offsetof(ChimiSchedulerRequest, token)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->token) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->token)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->token) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->token)");
+_Static_assert(offsetof(ChimiSchedulerRequest, value) == 40, "layout: offsetof(ChimiSchedulerRequest, value)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->value) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->value)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->value) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerRequest *)0)->value)");
+_Static_assert(offsetof(ChimiSchedulerRequest, entry) == 48, "layout: offsetof(ChimiSchedulerRequest, entry)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->entry) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->entry)");
+_Static_assert(offsetof(ChimiSchedulerRequest, context) == 56, "layout: offsetof(ChimiSchedulerRequest, context)");
+_Static_assert(sizeof(((ChimiSchedulerRequest *)0)->context) == 8, "layout: sizeof(((ChimiSchedulerRequest *)0)->context)");
+_Static_assert(sizeof(ChimiDeadlockWaiter) == 16, "layout: sizeof(ChimiDeadlockWaiter)");
+_Static_assert(offsetof(ChimiDeadlockWaiter, task) == 0, "layout: offsetof(ChimiDeadlockWaiter, task)");
+_Static_assert(sizeof(((ChimiDeadlockWaiter *)0)->task) == 8, "layout: sizeof(((ChimiDeadlockWaiter *)0)->task)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiDeadlockWaiter *)0)->task) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiDeadlockWaiter *)0)->task)");
+_Static_assert(offsetof(ChimiDeadlockWaiter, request_kind) == 8, "layout: offsetof(ChimiDeadlockWaiter, request_kind)");
+_Static_assert(sizeof(((ChimiDeadlockWaiter *)0)->request_kind) == 4, "layout: sizeof(((ChimiDeadlockWaiter *)0)->request_kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiDeadlockWaiter *)0)->request_kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiDeadlockWaiter *)0)->request_kind)");
+_Static_assert(sizeof(ChimiCapabilityViolation) == 48, "layout: sizeof(ChimiCapabilityViolation)");
+_Static_assert(offsetof(ChimiCapabilityViolation, task) == 0, "layout: offsetof(ChimiCapabilityViolation, task)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->task) == 8, "layout: sizeof(((ChimiCapabilityViolation *)0)->task)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->task) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->task)");
+_Static_assert(offsetof(ChimiCapabilityViolation, channel) == 8, "layout: offsetof(ChimiCapabilityViolation, channel)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->channel) == 8, "layout: sizeof(((ChimiCapabilityViolation *)0)->channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->channel)");
+_Static_assert(offsetof(ChimiCapabilityViolation, owner) == 16, "layout: offsetof(ChimiCapabilityViolation, owner)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->owner) == 8, "layout: sizeof(((ChimiCapabilityViolation *)0)->owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->owner)");
+_Static_assert(offsetof(ChimiCapabilityViolation, destination) == 24, "layout: offsetof(ChimiCapabilityViolation, destination)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->destination) == 8, "layout: sizeof(((ChimiCapabilityViolation *)0)->destination)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->destination) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->destination)");
+_Static_assert(offsetof(ChimiCapabilityViolation, request_kind) == 32, "layout: offsetof(ChimiCapabilityViolation, request_kind)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->request_kind) == 4, "layout: sizeof(((ChimiCapabilityViolation *)0)->request_kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->request_kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->request_kind)");
+_Static_assert(offsetof(ChimiCapabilityViolation, capability) == 36, "layout: offsetof(ChimiCapabilityViolation, capability)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->capability) == 4, "layout: sizeof(((ChimiCapabilityViolation *)0)->capability)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->capability) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->capability)");
+_Static_assert(offsetof(ChimiCapabilityViolation, reason) == 40, "layout: offsetof(ChimiCapabilityViolation, reason)");
+_Static_assert(sizeof(((ChimiCapabilityViolation *)0)->reason) == 4, "layout: sizeof(((ChimiCapabilityViolation *)0)->reason)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->reason) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCapabilityViolation *)0)->reason)");
+_Static_assert(sizeof(ChimiProcessTermination) == 40, "layout: sizeof(ChimiProcessTermination)");
+_Static_assert(offsetof(ChimiProcessTermination, membership) == 0, "layout: offsetof(ChimiProcessTermination, membership)");
+_Static_assert(sizeof(((ChimiProcessTermination *)0)->membership) == 8, "layout: sizeof(((ChimiProcessTermination *)0)->membership)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->membership) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->membership)");
+_Static_assert(offsetof(ChimiProcessTermination, incarnation) == 8, "layout: offsetof(ChimiProcessTermination, incarnation)");
+_Static_assert(sizeof(((ChimiProcessTermination *)0)->incarnation) == 8, "layout: sizeof(((ChimiProcessTermination *)0)->incarnation)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->incarnation) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->incarnation)");
+_Static_assert(offsetof(ChimiProcessTermination, cause) == 16, "layout: offsetof(ChimiProcessTermination, cause)");
+_Static_assert(sizeof(((ChimiProcessTermination *)0)->cause) == 8, "layout: sizeof(((ChimiProcessTermination *)0)->cause)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->cause) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->cause)");
+_Static_assert(offsetof(ChimiProcessTermination, stack_overflow) == 24, "layout: offsetof(ChimiProcessTermination, stack_overflow)");
+_Static_assert(sizeof(((ChimiProcessTermination *)0)->stack_overflow) == 4, "layout: sizeof(((ChimiProcessTermination *)0)->stack_overflow)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->stack_overflow) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessTermination *)0)->stack_overflow)");
+_Static_assert(offsetof(ChimiProcessTermination, message) == 32, "layout: offsetof(ChimiProcessTermination, message)");
+_Static_assert(sizeof(((ChimiProcessTermination *)0)->message) == 8, "layout: sizeof(((ChimiProcessTermination *)0)->message)");
+_Static_assert(CHIMI_REQUEST_CHANNEL_RELEASE == 24, "layout: CHIMI_REQUEST_CHANNEL_RELEASE");
+_Static_assert(CHIMI_VIOLATION_WRONG_OWNER == 1, "layout: CHIMI_VIOLATION_WRONG_OWNER");
+_Static_assert(CHIMI_VIOLATION_OVERLAPPING_OPERATION == 2, "layout: CHIMI_VIOLATION_OVERLAPPING_OPERATION");
+_Static_assert(CHIMI_VIOLATION_PENDING_OPERATION == 3, "layout: CHIMI_VIOLATION_PENDING_OPERATION");
+_Static_assert(CHIMI_VIOLATION_UNKNOWN_CHANNEL == 4, "layout: CHIMI_VIOLATION_UNKNOWN_CHANNEL");
+_Static_assert(CHIMI_VIOLATION_CHANNEL_STILL_LIVE == 5, "layout: CHIMI_VIOLATION_CHANNEL_STILL_LIVE");
+_Static_assert(CHIMI_VIOLATION_IN_FLIGHT == 6, "layout: CHIMI_VIOLATION_IN_FLIGHT");
+_Static_assert(CHIMI_VIOLATION_PUBLISHED_CAPABILITY == 7, "layout: CHIMI_VIOLATION_PUBLISHED_CAPABILITY");
+_Static_assert(CHIMI_VIOLATION_WRONG_KIND == 8, "layout: CHIMI_VIOLATION_WRONG_KIND");
+_Static_assert(CHIMI_VIOLATION_OWN_RECEIVER == 9, "layout: CHIMI_VIOLATION_OWN_RECEIVER");
+_Static_assert(CHIMI_VIOLATION_UNKNOWN_TASK == 10, "layout: CHIMI_VIOLATION_UNKNOWN_TASK");
+_Static_assert(CHIMI_CAPABILITY_RECEIVER == 1, "layout: CHIMI_CAPABILITY_RECEIVER");
+_Static_assert(CHIMI_CAPABILITY_COMPLETION == 2, "layout: CHIMI_CAPABILITY_COMPLETION");
+_Static_assert(CHIMI_CAPABILITY_TASK == 3, "layout: CHIMI_CAPABILITY_TASK");
+_Static_assert(sizeof(ChimiFiberResult) == 24, "layout: sizeof(ChimiFiberResult)");
+_Static_assert(offsetof(ChimiFiberResult, state) == 0, "layout: offsetof(ChimiFiberResult, state)");
+_Static_assert(sizeof(((ChimiFiberResult *)0)->state) == 4, "layout: sizeof(((ChimiFiberResult *)0)->state)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFiberResult *)0)->state) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiFiberResult *)0)->state)");
+_Static_assert(offsetof(ChimiFiberResult, value) == 8, "layout: offsetof(ChimiFiberResult, value)");
+_Static_assert(sizeof(((ChimiFiberResult *)0)->value) == 8, "layout: sizeof(((ChimiFiberResult *)0)->value)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFiberResult *)0)->value) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiFiberResult *)0)->value)");
+_Static_assert(offsetof(ChimiFiberResult, defect_code) == 16, "layout: offsetof(ChimiFiberResult, defect_code)");
+_Static_assert(sizeof(((ChimiFiberResult *)0)->defect_code) == 8, "layout: sizeof(((ChimiFiberResult *)0)->defect_code)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiFiberResult *)0)->defect_code) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiFiberResult *)0)->defect_code)");
+_Static_assert(CHIMI_FIBER_SUCCEEDED == 2, "layout: CHIMI_FIBER_SUCCEEDED");
+_Static_assert(CHIMI_FIBER_CANCELLED == 3, "layout: CHIMI_FIBER_CANCELLED");
+_Static_assert(CHIMI_FIBER_DEFECTED == 4, "layout: CHIMI_FIBER_DEFECTED");
+_Static_assert(CHIMI_FIBER_PARKED == 1, "layout: CHIMI_FIBER_PARKED");
+_Static_assert(CHIMI_FIBER_STACK_OVERFLOW == 5, "layout: CHIMI_FIBER_STACK_OVERFLOW");
+_Static_assert(sizeof(ChimiSchedulerConfig) == 224, "layout: sizeof(ChimiSchedulerConfig)");
+_Static_assert(offsetof(ChimiSchedulerConfig, entry) == 0, "layout: offsetof(ChimiSchedulerConfig, entry)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->entry) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->entry)");
+_Static_assert(offsetof(ChimiSchedulerConfig, context) == 8, "layout: offsetof(ChimiSchedulerConfig, context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, stack_bytes) == 16, "layout: offsetof(ChimiSchedulerConfig, stack_bytes)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->stack_bytes) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->stack_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->stack_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->stack_bytes)");
+_Static_assert(offsetof(ChimiSchedulerConfig, trace_mode) == 24, "layout: offsetof(ChimiSchedulerConfig, trace_mode)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->trace_mode) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->trace_mode)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->trace_mode) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->trace_mode)");
+_Static_assert(offsetof(ChimiSchedulerConfig, clock_mode) == 28, "layout: offsetof(ChimiSchedulerConfig, clock_mode)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->clock_mode) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->clock_mode)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->clock_mode) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->clock_mode)");
+_Static_assert(offsetof(ChimiSchedulerConfig, trace_sink) == 32, "layout: offsetof(ChimiSchedulerConfig, trace_sink)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->trace_sink) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->trace_sink)");
+_Static_assert(offsetof(ChimiSchedulerConfig, trace_context) == 40, "layout: offsetof(ChimiSchedulerConfig, trace_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->trace_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->trace_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_message) == 48, "layout: offsetof(ChimiSchedulerConfig, release_message)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_message) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_message)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_spec_context) == 56, "layout: offsetof(ChimiSchedulerConfig, release_spec_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_spec_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_spec_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_context) == 64, "layout: offsetof(ChimiSchedulerConfig, release_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, deadlock_report) == 72, "layout: offsetof(ChimiSchedulerConfig, deadlock_report)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->deadlock_report) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->deadlock_report)");
+_Static_assert(offsetof(ChimiSchedulerConfig, deadlock_context) == 80, "layout: offsetof(ChimiSchedulerConfig, deadlock_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->deadlock_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->deadlock_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_task_value) == 88, "layout: offsetof(ChimiSchedulerConfig, release_task_value)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_task_value) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_task_value)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_channel_value) == 96, "layout: offsetof(ChimiSchedulerConfig, release_channel_value)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_channel_value) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_channel_value)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_task_context) == 104, "layout: offsetof(ChimiSchedulerConfig, release_task_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_task_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_task_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, capability_violation_report) == 112, "layout: offsetof(ChimiSchedulerConfig, capability_violation_report)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->capability_violation_report) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->capability_violation_report)");
+_Static_assert(offsetof(ChimiSchedulerConfig, capability_violation_context) == 120, "layout: offsetof(ChimiSchedulerConfig, capability_violation_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->capability_violation_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->capability_violation_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, process_defect_report) == 128, "layout: offsetof(ChimiSchedulerConfig, process_defect_report)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->process_defect_report) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->process_defect_report)");
+_Static_assert(offsetof(ChimiSchedulerConfig, process_defect_context) == 136, "layout: offsetof(ChimiSchedulerConfig, process_defect_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->process_defect_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->process_defect_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, signal) == 144, "layout: offsetof(ChimiSchedulerConfig, signal)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->signal) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->signal)");
+_Static_assert(offsetof(ChimiSchedulerConfig, signal_fd) == 152, "layout: offsetof(ChimiSchedulerConfig, signal_fd)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->signal_fd) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->signal_fd)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->signal_fd) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->signal_fd)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_signal) == 156, "layout: offsetof(ChimiSchedulerConfig, injected_signal)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_signal) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_signal)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_signal_at) == 160, "layout: offsetof(ChimiSchedulerConfig, injected_signal_at)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_signal_at) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_signal_at)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal_at) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_signal_at)");
+_Static_assert(offsetof(ChimiSchedulerConfig, copy_channel_value) == 168, "layout: offsetof(ChimiSchedulerConfig, copy_channel_value)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->copy_channel_value) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->copy_channel_value)");
+_Static_assert(offsetof(ChimiSchedulerConfig, user_signals) == 176, "layout: offsetof(ChimiSchedulerConfig, user_signals)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->user_signals) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->user_signals)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_user_signals) == 184, "layout: offsetof(ChimiSchedulerConfig, injected_user_signals)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_user_signals) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_user_signals)");
+_Static_assert(offsetof(ChimiSchedulerConfig, injected_user_signal_count) == 192, "layout: offsetof(ChimiSchedulerConfig, injected_user_signal_count)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->injected_user_signal_count) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->injected_user_signal_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_user_signal_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->injected_user_signal_count)");
+_Static_assert(offsetof(ChimiSchedulerConfig, carriers) == 200, "layout: offsetof(ChimiSchedulerConfig, carriers)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carriers) == 4, "layout: sizeof(((ChimiSchedulerConfig *)0)->carriers)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->carriers) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerConfig *)0)->carriers)");
+_Static_assert(offsetof(ChimiSchedulerConfig, carrier_enter) == 208, "layout: offsetof(ChimiSchedulerConfig, carrier_enter)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_enter) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_enter)");
+_Static_assert(offsetof(ChimiSchedulerConfig, carrier_context) == 216, "layout: offsetof(ChimiSchedulerConfig, carrier_context)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_context)");
+_Static_assert(CHIMI_SCHEDULER_CLOCK_REAL == 0, "layout: CHIMI_SCHEDULER_CLOCK_REAL");
+_Static_assert(CHIMI_SCHEDULER_CLOCK_VIRTUAL == 1, "layout: CHIMI_SCHEDULER_CLOCK_VIRTUAL");
+_Static_assert(sizeof(ChimiProgramHooks) == 8, "layout: sizeof(ChimiProgramHooks)");
+_Static_assert(offsetof(ChimiProgramHooks, stack_bytes) == 0, "layout: offsetof(ChimiProgramHooks, stack_bytes)");
+_Static_assert(sizeof(((ChimiProgramHooks *)0)->stack_bytes) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->stack_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProgramHooks *)0)->stack_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProgramHooks *)0)->stack_bytes)");
+_Static_assert(sizeof(ChimiProcessKernelTable) == 32, "layout: sizeof(ChimiProcessKernelTable)");
+_Static_assert(offsetof(ChimiProcessKernelTable, operation) == 0, "layout: offsetof(ChimiProcessKernelTable, operation)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->operation) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->operation)");
+_Static_assert(offsetof(ChimiProcessKernelTable, release_message) == 8, "layout: offsetof(ChimiProcessKernelTable, release_message)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->release_message) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->release_message)");
+_Static_assert(offsetof(ChimiProcessKernelTable, release_spec_context) == 16, "layout: offsetof(ChimiProcessKernelTable, release_spec_context)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->release_spec_context) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->release_spec_context)");
+_Static_assert(offsetof(ChimiProcessKernelTable, process_defect_report) == 24, "layout: offsetof(ChimiProcessKernelTable, process_defect_report)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->process_defect_report) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->process_defect_report)");
+_Static_assert(sizeof(ChimiSchedulerOutcome) == 32, "layout: sizeof(ChimiSchedulerOutcome)");
+_Static_assert(offsetof(ChimiSchedulerOutcome, state) == 0, "layout: offsetof(ChimiSchedulerOutcome, state)");
+_Static_assert(sizeof(((ChimiSchedulerOutcome *)0)->state) == 4, "layout: sizeof(((ChimiSchedulerOutcome *)0)->state)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->state) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->state)");
+_Static_assert(offsetof(ChimiSchedulerOutcome, value) == 8, "layout: offsetof(ChimiSchedulerOutcome, value)");
+_Static_assert(sizeof(((ChimiSchedulerOutcome *)0)->value) == 8, "layout: sizeof(((ChimiSchedulerOutcome *)0)->value)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->value) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->value)");
+_Static_assert(offsetof(ChimiSchedulerOutcome, origin) == 16, "layout: offsetof(ChimiSchedulerOutcome, origin)");
+_Static_assert(sizeof(((ChimiSchedulerOutcome *)0)->origin) == 8, "layout: sizeof(((ChimiSchedulerOutcome *)0)->origin)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->origin) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->origin)");
+_Static_assert(offsetof(ChimiSchedulerOutcome, defect_code) == 24, "layout: offsetof(ChimiSchedulerOutcome, defect_code)");
+_Static_assert(sizeof(((ChimiSchedulerOutcome *)0)->defect_code) == 8, "layout: sizeof(((ChimiSchedulerOutcome *)0)->defect_code)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->defect_code) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSchedulerOutcome *)0)->defect_code)");
+_Static_assert(-CHIMI_SCHEDULER_DEFECT_DEADLOCK == 5, "layout: -CHIMI_SCHEDULER_DEFECT_DEADLOCK");
+_Static_assert(-CHIMI_SCHEDULER_DEFECT_RESTART_LIMIT_EXCEEDED == 6, "layout: -CHIMI_SCHEDULER_DEFECT_RESTART_LIMIT_EXCEEDED");
+_Static_assert(CHIMI_PROCESS_END_RETURNED == 0, "layout: CHIMI_PROCESS_END_RETURNED");
+_Static_assert(CHIMI_PROCESS_END_FAILED == 1, "layout: CHIMI_PROCESS_END_FAILED");
+_Static_assert(CHIMI_REQUEST_PROCESS_ARGUMENT == 31, "layout: CHIMI_REQUEST_PROCESS_ARGUMENT");
+_Static_assert(sizeof(ChimiCarriedCapability) == 24, "layout: sizeof(ChimiCarriedCapability)");
+_Static_assert(offsetof(ChimiCarriedCapability, channel) == 0, "layout: offsetof(ChimiCarriedCapability, channel)");
+_Static_assert(sizeof(((ChimiCarriedCapability *)0)->channel) == 8, "layout: sizeof(((ChimiCarriedCapability *)0)->channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCarriedCapability *)0)->channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCarriedCapability *)0)->channel)");
+_Static_assert(offsetof(ChimiCarriedCapability, token) == 8, "layout: offsetof(ChimiCarriedCapability, token)");
+_Static_assert(sizeof(((ChimiCarriedCapability *)0)->token) == 8, "layout: sizeof(((ChimiCarriedCapability *)0)->token)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCarriedCapability *)0)->token) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCarriedCapability *)0)->token)");
+_Static_assert(offsetof(ChimiCarriedCapability, capability) == 16, "layout: offsetof(ChimiCarriedCapability, capability)");
+_Static_assert(sizeof(((ChimiCarriedCapability *)0)->capability) == 4, "layout: sizeof(((ChimiCarriedCapability *)0)->capability)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCarriedCapability *)0)->capability) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCarriedCapability *)0)->capability)");
+_Static_assert(sizeof(ChimiMessageCapabilities) == 16, "layout: sizeof(ChimiMessageCapabilities)");
+_Static_assert(offsetof(ChimiMessageCapabilities, items) == 0, "layout: offsetof(ChimiMessageCapabilities, items)");
+_Static_assert(sizeof(((ChimiMessageCapabilities *)0)->items) == 8, "layout: sizeof(((ChimiMessageCapabilities *)0)->items)");
+_Static_assert(offsetof(ChimiMessageCapabilities, count) == 8, "layout: offsetof(ChimiMessageCapabilities, count)");
+_Static_assert(sizeof(((ChimiMessageCapabilities *)0)->count) == 8, "layout: sizeof(((ChimiMessageCapabilities *)0)->count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiMessageCapabilities *)0)->count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiMessageCapabilities *)0)->count)");
+_Static_assert(CHIMI_FIBER_CANCEL == 2, "layout: CHIMI_FIBER_CANCEL");
+_Static_assert(CHIMI_REQUEST_TASK_START == 1, "layout: CHIMI_REQUEST_TASK_START");
+_Static_assert(CHIMI_REQUEST_TASK_RESULT == 2, "layout: CHIMI_REQUEST_TASK_RESULT");
+_Static_assert(CHIMI_REQUEST_TASK_ANY == 42, "layout: CHIMI_REQUEST_TASK_ANY");
+_Static_assert(CHIMI_REQUEST_TIMER_NOW == 11, "layout: CHIMI_REQUEST_TIMER_NOW");
+_Static_assert(CHIMI_REQUEST_TIMER_SLEEP_UNTIL == 12, "layout: CHIMI_REQUEST_TIMER_SLEEP_UNTIL");
+_Static_assert(CHIMI_REQUEST_TASK_DRAIN == 43, "layout: CHIMI_REQUEST_TASK_DRAIN");
+_Static_assert(CHIMI_REQUEST_SELECT == 32, "layout: CHIMI_REQUEST_SELECT");
+_Static_assert(CHIMI_SELECT_RECEIVE == 1, "layout: CHIMI_SELECT_RECEIVE");
+_Static_assert(CHIMI_SELECT_INBOX == 2, "layout: CHIMI_SELECT_INBOX");
+_Static_assert(CHIMI_SELECT_TASK == 3, "layout: CHIMI_SELECT_TASK");
+_Static_assert(CHIMI_SELECT_TIMER == 4, "layout: CHIMI_SELECT_TIMER");
+_Static_assert(CHIMI_REQUEST_PROCESS_SELF == 13, "layout: CHIMI_REQUEST_PROCESS_SELF");
+_Static_assert(CHIMI_REQUEST_PROCESS_SEND == 14, "layout: CHIMI_REQUEST_PROCESS_SEND");
+_Static_assert(CHIMI_REQUEST_PROCESS_RECEIVE == 15, "layout: CHIMI_REQUEST_PROCESS_RECEIVE");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_START == 16, "layout: CHIMI_REQUEST_SUPERVISOR_START");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_START_PROCESS == 17, "layout: CHIMI_REQUEST_SUPERVISOR_START_PROCESS");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_START_SUPERVISOR == 22, "layout: CHIMI_REQUEST_SUPERVISOR_START_SUPERVISOR");
+_Static_assert(CHIMI_RESPONSE_CAPACITY_REACHED == 13, "layout: CHIMI_RESPONSE_CAPACITY_REACHED");
+_Static_assert(CHIMI_RESPONSE_NAME_TAKEN == 14, "layout: CHIMI_RESPONSE_NAME_TAKEN");
+_Static_assert(CHIMI_RESPONSE_STOPPED == 15, "layout: CHIMI_RESPONSE_STOPPED");
+_Static_assert(CHIMI_RESTART_NEVER == 1, "layout: CHIMI_RESTART_NEVER");
+_Static_assert(CHIMI_RESTART_ON_DEFECT == 2, "layout: CHIMI_RESTART_ON_DEFECT");
+_Static_assert(CHIMI_MEMBER_PROCESS == 1, "layout: CHIMI_MEMBER_PROCESS");
+_Static_assert(CHIMI_MEMBER_SUPERVISOR == 2, "layout: CHIMI_MEMBER_SUPERVISOR");
+_Static_assert(sizeof(ChimiProcessSpec) == 40, "layout: sizeof(ChimiProcessSpec)");
+_Static_assert(offsetof(ChimiProcessSpec, entry) == 0, "layout: offsetof(ChimiProcessSpec, entry)");
+_Static_assert(sizeof(((ChimiProcessSpec *)0)->entry) == 8, "layout: sizeof(((ChimiProcessSpec *)0)->entry)");
+_Static_assert(offsetof(ChimiProcessSpec, context) == 8, "layout: offsetof(ChimiProcessSpec, context)");
+_Static_assert(sizeof(((ChimiProcessSpec *)0)->context) == 8, "layout: sizeof(((ChimiProcessSpec *)0)->context)");
+_Static_assert(offsetof(ChimiProcessSpec, mailbox_capacity) == 16, "layout: offsetof(ChimiProcessSpec, mailbox_capacity)");
+_Static_assert(sizeof(((ChimiProcessSpec *)0)->mailbox_capacity) == 4, "layout: sizeof(((ChimiProcessSpec *)0)->mailbox_capacity)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessSpec *)0)->mailbox_capacity) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessSpec *)0)->mailbox_capacity)");
+_Static_assert(offsetof(ChimiProcessSpec, shutdown_within) == 24, "layout: offsetof(ChimiProcessSpec, shutdown_within)");
+_Static_assert(sizeof(((ChimiProcessSpec *)0)->shutdown_within) == 8, "layout: sizeof(((ChimiProcessSpec *)0)->shutdown_within)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessSpec *)0)->shutdown_within) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessSpec *)0)->shutdown_within)");
+_Static_assert(offsetof(ChimiProcessSpec, name) == 32, "layout: offsetof(ChimiProcessSpec, name)");
+_Static_assert(sizeof(((ChimiProcessSpec *)0)->name) == 8, "layout: sizeof(((ChimiProcessSpec *)0)->name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessSpec *)0)->name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessSpec *)0)->name)");
+_Static_assert(sizeof(ChimiSupervisorMember) == 56, "layout: sizeof(ChimiSupervisorMember)");
+_Static_assert(offsetof(ChimiSupervisorMember, kind) == 0, "layout: offsetof(ChimiSupervisorMember, kind)");
+_Static_assert(sizeof(((ChimiSupervisorMember *)0)->kind) == 4, "layout: sizeof(((ChimiSupervisorMember *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSupervisorMember *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSupervisorMember *)0)->kind)");
+_Static_assert(offsetof(ChimiSupervisorMember, restart) == 4, "layout: offsetof(ChimiSupervisorMember, restart)");
+_Static_assert(sizeof(((ChimiSupervisorMember *)0)->restart) == 4, "layout: sizeof(((ChimiSupervisorMember *)0)->restart)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSupervisorMember *)0)->restart) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSupervisorMember *)0)->restart)");
+_Static_assert(offsetof(ChimiSupervisorMember, process) == 8, "layout: offsetof(ChimiSupervisorMember, process)");
+_Static_assert(sizeof(((ChimiSupervisorMember *)0)->process) == 40, "layout: sizeof(((ChimiSupervisorMember *)0)->process)");
+_Static_assert(offsetof(ChimiSupervisorMember, supervisor) == 48, "layout: offsetof(ChimiSupervisorMember, supervisor)");
+_Static_assert(sizeof(((ChimiSupervisorMember *)0)->supervisor) == 8, "layout: sizeof(((ChimiSupervisorMember *)0)->supervisor)");
+_Static_assert(sizeof(ChimiSupervisorPolicy) == 32, "layout: sizeof(ChimiSupervisorPolicy)");
+_Static_assert(offsetof(ChimiSupervisorPolicy, members) == 0, "layout: offsetof(ChimiSupervisorPolicy, members)");
+_Static_assert(sizeof(((ChimiSupervisorPolicy *)0)->members) == 8, "layout: sizeof(((ChimiSupervisorPolicy *)0)->members)");
+_Static_assert(offsetof(ChimiSupervisorPolicy, member_count) == 8, "layout: offsetof(ChimiSupervisorPolicy, member_count)");
+_Static_assert(sizeof(((ChimiSupervisorPolicy *)0)->member_count) == 8, "layout: sizeof(((ChimiSupervisorPolicy *)0)->member_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->member_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->member_count)");
+_Static_assert(offsetof(ChimiSupervisorPolicy, capacity) == 16, "layout: offsetof(ChimiSupervisorPolicy, capacity)");
+_Static_assert(sizeof(((ChimiSupervisorPolicy *)0)->capacity) == 4, "layout: sizeof(((ChimiSupervisorPolicy *)0)->capacity)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->capacity) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->capacity)");
+_Static_assert(offsetof(ChimiSupervisorPolicy, restart_limit) == 20, "layout: offsetof(ChimiSupervisorPolicy, restart_limit)");
+_Static_assert(sizeof(((ChimiSupervisorPolicy *)0)->restart_limit) == 4, "layout: sizeof(((ChimiSupervisorPolicy *)0)->restart_limit)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->restart_limit) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->restart_limit)");
+_Static_assert(offsetof(ChimiSupervisorPolicy, restart_within) == 24, "layout: offsetof(ChimiSupervisorPolicy, restart_within)");
+_Static_assert(sizeof(((ChimiSupervisorPolicy *)0)->restart_within) == 8, "layout: sizeof(((ChimiSupervisorPolicy *)0)->restart_within)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->restart_within) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSupervisorPolicy *)0)->restart_within)");
+_Static_assert(CHIMI_REQUEST_PROCESS_MONITOR == 28, "layout: CHIMI_REQUEST_PROCESS_MONITOR");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_ADDRESS == 18, "layout: CHIMI_REQUEST_SUPERVISOR_ADDRESS");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_REMOVE_PROCESS == 19, "layout: CHIMI_REQUEST_SUPERVISOR_REMOVE_PROCESS");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_STOP == 20, "layout: CHIMI_REQUEST_SUPERVISOR_STOP");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_WAIT == 21, "layout: CHIMI_REQUEST_SUPERVISOR_WAIT");
+_Static_assert(CHIMI_REQUEST_SUPERVISOR_REMOVE_SUPERVISOR == 23, "layout: CHIMI_REQUEST_SUPERVISOR_REMOVE_SUPERVISOR");
+_Static_assert(CHIMI_REQUEST_PROCESS_UNMONITOR == 29, "layout: CHIMI_REQUEST_PROCESS_UNMONITOR");
+_Static_assert(CHIMI_REQUEST_PROCESS_MAILBOX == 30, "layout: CHIMI_REQUEST_PROCESS_MAILBOX");
+_Static_assert(CHIMI_RESPONSE_FULL == 11, "layout: CHIMI_RESPONSE_FULL");
+_Static_assert(CHIMI_RESPONSE_UNAVAILABLE == 12, "layout: CHIMI_RESPONSE_UNAVAILABLE");
+_Static_assert(CHIMI_RESPONSE_FORCED == 16, "layout: CHIMI_RESPONSE_FORCED");
+_Static_assert(CHIMI_DOWN_RETURNED == 1, "layout: CHIMI_DOWN_RETURNED");
+_Static_assert(CHIMI_DOWN_UNAVAILABLE == 5, "layout: CHIMI_DOWN_UNAVAILABLE");
+_Static_assert(sizeof(ChimiProcessRequest) == 112, "layout: sizeof(ChimiProcessRequest)");
+_Static_assert(offsetof(ChimiProcessRequest, kind) == 0, "layout: offsetof(ChimiProcessRequest, kind)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->kind) == 4, "layout: sizeof(((ChimiProcessRequest *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->kind)");
+_Static_assert(offsetof(ChimiProcessRequest, status) == 4, "layout: offsetof(ChimiProcessRequest, status)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->status) == 4, "layout: sizeof(((ChimiProcessRequest *)0)->status)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->status) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->status)");
+_Static_assert(offsetof(ChimiProcessRequest, address_kind) == 8, "layout: offsetof(ChimiProcessRequest, address_kind)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->address_kind) == 4, "layout: sizeof(((ChimiProcessRequest *)0)->address_kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->address_kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->address_kind)");
+_Static_assert(offsetof(ChimiProcessRequest, restart) == 12, "layout: offsetof(ChimiProcessRequest, restart)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->restart) == 4, "layout: sizeof(((ChimiProcessRequest *)0)->restart)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->restart) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->restart)");
+_Static_assert(offsetof(ChimiProcessRequest, address) == 16, "layout: offsetof(ChimiProcessRequest, address)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->address) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->address)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->address) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->address)");
+_Static_assert(offsetof(ChimiProcessRequest, supervisor) == 24, "layout: offsetof(ChimiProcessRequest, supervisor)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->supervisor) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->supervisor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->supervisor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->supervisor)");
+_Static_assert(offsetof(ChimiProcessRequest, membership) == 32, "layout: offsetof(ChimiProcessRequest, membership)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->membership) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->membership)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->membership) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->membership)");
+_Static_assert(offsetof(ChimiProcessRequest, message) == 40, "layout: offsetof(ChimiProcessRequest, message)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->message) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->message)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->message) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->message)");
+_Static_assert(offsetof(ChimiProcessRequest, name) == 48, "layout: offsetof(ChimiProcessRequest, name)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->name) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->name)");
+_Static_assert(offsetof(ChimiProcessRequest, owner) == 56, "layout: offsetof(ChimiProcessRequest, owner)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->owner) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->owner)");
+_Static_assert(offsetof(ChimiProcessRequest, policy) == 64, "layout: offsetof(ChimiProcessRequest, policy)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->policy) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->policy)");
+_Static_assert(offsetof(ChimiProcessRequest, spec) == 72, "layout: offsetof(ChimiProcessRequest, spec)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->spec) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->spec)");
+_Static_assert(offsetof(ChimiProcessRequest, monitor) == 80, "layout: offsetof(ChimiProcessRequest, monitor)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->monitor) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->monitor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->monitor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->monitor)");
+_Static_assert(offsetof(ChimiProcessRequest, queued) == 88, "layout: offsetof(ChimiProcessRequest, queued)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->queued) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->queued)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->queued) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->queued)");
+_Static_assert(offsetof(ChimiProcessRequest, capacity) == 96, "layout: offsetof(ChimiProcessRequest, capacity)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->capacity) == 4, "layout: sizeof(((ChimiProcessRequest *)0)->capacity)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->capacity) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->capacity)");
+_Static_assert(offsetof(ChimiProcessRequest, down) == 100, "layout: offsetof(ChimiProcessRequest, down)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->down) == 4, "layout: sizeof(((ChimiProcessRequest *)0)->down)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->down) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProcessRequest *)0)->down)");
+_Static_assert(offsetof(ChimiProcessRequest, carried) == 104, "layout: offsetof(ChimiProcessRequest, carried)");
+_Static_assert(sizeof(((ChimiProcessRequest *)0)->carried) == 8, "layout: sizeof(((ChimiProcessRequest *)0)->carried)");
+_Static_assert(sizeof(ChimiSelectSource) == 48, "layout: sizeof(ChimiSelectSource)");
+_Static_assert(offsetof(ChimiSelectSource, kind) == 0, "layout: offsetof(ChimiSelectSource, kind)");
+_Static_assert(sizeof(((ChimiSelectSource *)0)->kind) == 4, "layout: sizeof(((ChimiSelectSource *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->kind)");
+_Static_assert(offsetof(ChimiSelectSource, channel) == 8, "layout: offsetof(ChimiSelectSource, channel)");
+_Static_assert(sizeof(((ChimiSelectSource *)0)->channel) == 8, "layout: sizeof(((ChimiSelectSource *)0)->channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->channel)");
+_Static_assert(offsetof(ChimiSelectSource, owner) == 16, "layout: offsetof(ChimiSelectSource, owner)");
+_Static_assert(sizeof(((ChimiSelectSource *)0)->owner) == 8, "layout: sizeof(((ChimiSelectSource *)0)->owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->owner)");
+_Static_assert(offsetof(ChimiSelectSource, token) == 24, "layout: offsetof(ChimiSelectSource, token)");
+_Static_assert(sizeof(((ChimiSelectSource *)0)->token) == 8, "layout: sizeof(((ChimiSelectSource *)0)->token)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->token) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->token)");
+_Static_assert(offsetof(ChimiSelectSource, task) == 32, "layout: offsetof(ChimiSelectSource, task)");
+_Static_assert(sizeof(((ChimiSelectSource *)0)->task) == 8, "layout: sizeof(((ChimiSelectSource *)0)->task)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->task) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->task)");
+_Static_assert(offsetof(ChimiSelectSource, deadline) == 40, "layout: offsetof(ChimiSelectSource, deadline)");
+_Static_assert(sizeof(((ChimiSelectSource *)0)->deadline) == 8, "layout: sizeof(((ChimiSelectSource *)0)->deadline)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->deadline) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiSelectSource *)0)->deadline)");
+_Static_assert(CHIMI_RESPONSE_ERROR == 7, "layout: CHIMI_RESPONSE_ERROR");
+_Static_assert(sizeof(ProcessSpecContext) == 24, "layout: sizeof(ProcessSpecContext)");
+_Static_assert(offsetof(ProcessSpecContext, runtime) == 0, "layout: offsetof(ProcessSpecContext, runtime)");
+_Static_assert(sizeof(((ProcessSpecContext *)0)->runtime) == 8, "layout: sizeof(((ProcessSpecContext *)0)->runtime)");
+_Static_assert(offsetof(ProcessSpecContext, body) == 8, "layout: offsetof(ProcessSpecContext, body)");
+_Static_assert(sizeof(((ProcessSpecContext *)0)->body) == 8, "layout: sizeof(((ProcessSpecContext *)0)->body)");
+_Static_assert(offsetof(ProcessSpecContext, handoff) == 16, "layout: offsetof(ProcessSpecContext, handoff)");
+_Static_assert(sizeof(((ProcessSpecContext *)0)->handoff) == 1, "layout: sizeof(((ProcessSpecContext *)0)->handoff)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ProcessSpecContext *)0)->handoff) == 3, "layout: CHIMI_LAYOUT_CLASS(((ProcessSpecContext *)0)->handoff)");
+_Static_assert(sizeof(ChimiTaskContext) == 48, "layout: sizeof(ChimiTaskContext)");
+_Static_assert(offsetof(ChimiTaskContext, runtime) == 0, "layout: offsetof(ChimiTaskContext, runtime)");
+_Static_assert(sizeof(((ChimiTaskContext *)0)->runtime) == 8, "layout: sizeof(((ChimiTaskContext *)0)->runtime)");
+_Static_assert(offsetof(ChimiTaskContext, environment) == 8, "layout: offsetof(ChimiTaskContext, environment)");
+_Static_assert(sizeof(((ChimiTaskContext *)0)->environment) == 8, "layout: sizeof(((ChimiTaskContext *)0)->environment)");
+_Static_assert(offsetof(ChimiTaskContext, entry) == 16, "layout: offsetof(ChimiTaskContext, entry)");
+_Static_assert(sizeof(((ChimiTaskContext *)0)->entry) == 8, "layout: sizeof(((ChimiTaskContext *)0)->entry)");
+_Static_assert(offsetof(ChimiTaskContext, captures) == 24, "layout: offsetof(ChimiTaskContext, captures)");
+_Static_assert(sizeof(((ChimiTaskContext *)0)->captures) == 8, "layout: sizeof(((ChimiTaskContext *)0)->captures)");
+_Static_assert(offsetof(ChimiTaskContext, span) == 32, "layout: offsetof(ChimiTaskContext, span)");
+_Static_assert(sizeof(((ChimiTaskContext *)0)->span) == 8, "layout: sizeof(((ChimiTaskContext *)0)->span)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiTaskContext *)0)->span) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiTaskContext *)0)->span)");
+_Static_assert(offsetof(ChimiTaskContext, parent) == 40, "layout: offsetof(ChimiTaskContext, parent)");
+_Static_assert(sizeof(((ChimiTaskContext *)0)->parent) == 8, "layout: sizeof(((ChimiTaskContext *)0)->parent)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiTaskContext *)0)->parent) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiTaskContext *)0)->parent)");
+_Static_assert(CHIMI_REQUEST_TASK_CANCEL == 3, "layout: CHIMI_REQUEST_TASK_CANCEL");
+_Static_assert(CHIMI_REQUEST_CHANNEL_BOUNDED == 4, "layout: CHIMI_REQUEST_CHANNEL_BOUNDED");
+_Static_assert(CHIMI_REQUEST_CHANNEL_SEND == 5, "layout: CHIMI_REQUEST_CHANNEL_SEND");
+_Static_assert(CHIMI_REQUEST_CHANNEL_RECEIVE == 6, "layout: CHIMI_REQUEST_CHANNEL_RECEIVE");
+_Static_assert(CHIMI_REQUEST_CHANNEL_CLOSE == 7, "layout: CHIMI_REQUEST_CHANNEL_CLOSE");
+_Static_assert(CHIMI_REQUEST_CHANNEL_ABORT == 8, "layout: CHIMI_REQUEST_CHANNEL_ABORT");
+_Static_assert(CHIMI_REQUEST_CHANNEL_TRANSFER_RECEIVER == 9, "layout: CHIMI_REQUEST_CHANNEL_TRANSFER_RECEIVER");
+_Static_assert(CHIMI_REQUEST_CHANNEL_TRANSFER_COMPLETION == 10, "layout: CHIMI_REQUEST_CHANNEL_TRANSFER_COMPLETION");
+_Static_assert(CHIMI_REQUEST_CHANNEL_ADD_RECEIVER == 36, "layout: CHIMI_REQUEST_CHANNEL_ADD_RECEIVER");
+_Static_assert(CHIMI_REQUEST_CHANNEL_BROADCAST == 37, "layout: CHIMI_REQUEST_CHANNEL_BROADCAST");
+_Static_assert(CHIMI_REQUEST_IO_WAIT == 48, "layout: CHIMI_REQUEST_IO_WAIT");
+_Static_assert(CHIMI_REQUEST_SIGNAL_WAIT == 45, "layout: CHIMI_REQUEST_SIGNAL_WAIT");
+_Static_assert(CHIMI_IO_WRITABLE == 2, "layout: CHIMI_IO_WRITABLE");
+_Static_assert(CHIMI_IO_READABLE == 1, "layout: CHIMI_IO_READABLE");
+_Static_assert(CHIMI_REQUEST_CHANNEL_WATCH == 38, "layout: CHIMI_REQUEST_CHANNEL_WATCH");
+_Static_assert(CHIMI_REQUEST_CHANNEL_SUBSCRIBE == 39, "layout: CHIMI_REQUEST_CHANNEL_SUBSCRIBE");
+_Static_assert(CHIMI_RESPONSE_SUCCEEDED == 3, "layout: CHIMI_RESPONSE_SUCCEEDED");
+_Static_assert(CHIMI_RESPONSE_CANCELLED == 4, "layout: CHIMI_RESPONSE_CANCELLED");
+_Static_assert(CHIMI_RESPONSE_DEFECTED == 5, "layout: CHIMI_RESPONSE_DEFECTED");
+_Static_assert(CHIMI_RESPONSE_STACK_OVERFLOW == 6, "layout: CHIMI_RESPONSE_STACK_OVERFLOW");
+_Static_assert(CHIMI_RESPONSE_CLOSED == 8, "layout: CHIMI_RESPONSE_CLOSED");
+_Static_assert(CHIMI_RESPONSE_ABORTED == 9, "layout: CHIMI_RESPONSE_ABORTED");
+_Static_assert(CHIMI_RESPONSE_DRAINED == 10, "layout: CHIMI_RESPONSE_DRAINED");
+_Static_assert(CHIMI_REQUEST_SCOPE_ENTER == 25, "layout: CHIMI_REQUEST_SCOPE_ENTER");
+_Static_assert(CHIMI_REQUEST_SCOPE_EXIT == 26, "layout: CHIMI_REQUEST_SCOPE_EXIT");
+_Static_assert(CHIMI_REQUEST_SCOPE_CHECK == 27, "layout: CHIMI_REQUEST_SCOPE_CHECK");
+_Static_assert(CHIMI_REQUEST_IO_WITHDRAW == 44, "layout: CHIMI_REQUEST_IO_WITHDRAW");
+_Static_assert(CHIMI_REQUEST_CHILD_WAIT == 47, "layout: CHIMI_REQUEST_CHILD_WAIT");
+_Static_assert(CHIMI_REQUEST_RESOURCE_ENTER == 33, "layout: CHIMI_REQUEST_RESOURCE_ENTER");
+_Static_assert(CHIMI_REQUEST_RESOURCE_RELEASE == 34, "layout: CHIMI_REQUEST_RESOURCE_RELEASE");
+_Static_assert(CHIMI_REQUEST_RESOURCE_EXIT == 35, "layout: CHIMI_REQUEST_RESOURCE_EXIT");
+_Static_assert(CHIMI_REQUEST_SCOPE_CANCEL == 41, "layout: CHIMI_REQUEST_SCOPE_CANCEL");
+_Static_assert(CHIMI_REQUEST_RESOURCE_USE == 49, "layout: CHIMI_REQUEST_RESOURCE_USE");
+_Static_assert(CHIMI_RESPONSE_UNSET == 0, "layout: CHIMI_RESPONSE_UNSET");
+_Static_assert(CHIMI_RESPONSE_OK == 1, "layout: CHIMI_RESPONSE_OK");
+_Static_assert(CHIMI_RESPONSE_PENDING == 2, "layout: CHIMI_RESPONSE_PENDING");
+_Static_assert(sizeof(ChimiPattern) == 24, "layout: sizeof(ChimiPattern)");
+_Static_assert(offsetof(ChimiPattern, kind) == 0, "layout: offsetof(ChimiPattern, kind)");
+_Static_assert(sizeof(((ChimiPattern *)0)->kind) == 4, "layout: sizeof(((ChimiPattern *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->kind)");
+_Static_assert(offsetof(ChimiPattern, a) == 4, "layout: offsetof(ChimiPattern, a)");
+_Static_assert(sizeof(((ChimiPattern *)0)->a) == 4, "layout: sizeof(((ChimiPattern *)0)->a)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->a) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->a)");
+_Static_assert(offsetof(ChimiPattern, offset) == 8, "layout: offsetof(ChimiPattern, offset)");
+_Static_assert(sizeof(((ChimiPattern *)0)->offset) == 4, "layout: sizeof(((ChimiPattern *)0)->offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->offset)");
+_Static_assert(offsetof(ChimiPattern, length) == 12, "layout: offsetof(ChimiPattern, length)");
+_Static_assert(sizeof(((ChimiPattern *)0)->length) == 4, "layout: sizeof(((ChimiPattern *)0)->length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->length)");
+_Static_assert(offsetof(ChimiPattern, integer) == 16, "layout: offsetof(ChimiPattern, integer)");
+_Static_assert(sizeof(((ChimiPattern *)0)->integer) == 8, "layout: sizeof(((ChimiPattern *)0)->integer)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->integer) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiPattern *)0)->integer)");
+_Static_assert(CHIMI_SYMBOL_FUNCTION == 0, "layout: CHIMI_SYMBOL_FUNCTION");
+_Static_assert(CHIMI_SYMBOL_CONSTANT == 1, "layout: CHIMI_SYMBOL_CONSTANT");
+_Static_assert(CHIMI_SYMBOL_REQUIREMENT == 2, "layout: CHIMI_SYMBOL_REQUIREMENT");
+_Static_assert(CHIMI_SYMBOL_LOCAL == 3, "layout: CHIMI_SYMBOL_LOCAL");
+_Static_assert(CHIMI_SYMBOL_CONSTRUCTOR == 4, "layout: CHIMI_SYMBOL_CONSTRUCTOR");
+_Static_assert(CHIMI_SYMBOL_INTRINSIC == 5, "layout: CHIMI_SYMBOL_INTRINSIC");
+_Static_assert(CHIMI_SYMBOL_PROCESS_NAME == 7, "layout: CHIMI_SYMBOL_PROCESS_NAME");
+_Static_assert(CHIMI_LITERAL_INTEGER == 0, "layout: CHIMI_LITERAL_INTEGER");
+_Static_assert(CHIMI_LITERAL_TEXT == 1, "layout: CHIMI_LITERAL_TEXT");
+_Static_assert(CHIMI_LITERAL_BOOLEAN == 2, "layout: CHIMI_LITERAL_BOOLEAN");
+_Static_assert(CHIMI_LITERAL_FLOAT == 3, "layout: CHIMI_LITERAL_FLOAT");
+_Static_assert(CHIMI_LITERAL_VOID == 4, "layout: CHIMI_LITERAL_VOID");
+_Static_assert(CHIMI_BINARY_ADD == 0, "layout: CHIMI_BINARY_ADD");
+_Static_assert(CHIMI_BINARY_SUBTRACT == 1, "layout: CHIMI_BINARY_SUBTRACT");
+_Static_assert(CHIMI_BINARY_MULTIPLY == 2, "layout: CHIMI_BINARY_MULTIPLY");
+_Static_assert(CHIMI_BINARY_DIVIDE == 3, "layout: CHIMI_BINARY_DIVIDE");
+_Static_assert(CHIMI_BINARY_LESS == 4, "layout: CHIMI_BINARY_LESS");
+_Static_assert(CHIMI_BINARY_LESS_EQUAL == 5, "layout: CHIMI_BINARY_LESS_EQUAL");
+_Static_assert(CHIMI_BINARY_GREATER == 6, "layout: CHIMI_BINARY_GREATER");
+_Static_assert(CHIMI_BINARY_GREATER_EQUAL == 7, "layout: CHIMI_BINARY_GREATER_EQUAL");
+_Static_assert(CHIMI_BINARY_REMAINDER == 8, "layout: CHIMI_BINARY_REMAINDER");
+_Static_assert(CHIMI_BINARY_EQUAL == 9, "layout: CHIMI_BINARY_EQUAL");
+_Static_assert(CHIMI_BINARY_RANGE == 10, "layout: CHIMI_BINARY_RANGE");
+_Static_assert(CHIMI_BINARY_RANGE_INCLUSIVE == 11, "layout: CHIMI_BINARY_RANGE_INCLUSIVE");
+_Static_assert(CHIMI_PATTERN_WILDCARD == 0, "layout: CHIMI_PATTERN_WILDCARD");
+_Static_assert(CHIMI_PATTERN_BINDING == 1, "layout: CHIMI_PATTERN_BINDING");
+_Static_assert(CHIMI_PATTERN_LITERAL == 2, "layout: CHIMI_PATTERN_LITERAL");
+_Static_assert(CHIMI_PATTERN_CONSTRUCTOR == 3, "layout: CHIMI_PATTERN_CONSTRUCTOR");
+_Static_assert(CHIMI_PATTERN_OUTCOME == 4, "layout: CHIMI_PATTERN_OUTCOME");
+_Static_assert(CHIMI_PATTERN_LIST == 5, "layout: CHIMI_PATTERN_LIST");
+_Static_assert(CHIMI_PATTERN_ALIAS == 6, "layout: CHIMI_PATTERN_ALIAS");
+_Static_assert(CHIMI_PATTERN_TUPLE == 7, "layout: CHIMI_PATTERN_TUPLE");
+_Static_assert(CHIMI_TYPE_CONSOLE == 0, "layout: CHIMI_TYPE_CONSOLE");
+_Static_assert(CHIMI_TYPE_FILE_SYSTEM == 3, "layout: CHIMI_TYPE_FILE_SYSTEM");
+_Static_assert(CHIMI_TYPE_CLOCK == 37, "layout: CHIMI_TYPE_CLOCK");
+_Static_assert(CHIMI_TYPE_RANDOM == 38, "layout: CHIMI_TYPE_RANDOM");
+_Static_assert(HOST_PROCESS_UTF8_LINES == 0, "layout: HOST_PROCESS_UTF8_LINES");
+_Static_assert(HOST_WRITE_LINE == 1, "layout: HOST_WRITE_LINE");
+_Static_assert(HOST_WRITE_ERROR == 2, "layout: HOST_WRITE_ERROR");
+_Static_assert(HOST_RANDOM_NEXT_INT == 3, "layout: HOST_RANDOM_NEXT_INT");
+_Static_assert(HOST_CLOCK_NOW == 4, "layout: HOST_CLOCK_NOW");
+_Static_assert(HOST_CLOCK_TIMESTAMP == 5, "layout: HOST_CLOCK_TIMESTAMP");
+_Static_assert(HOST_CLOCK_SLEEP_UNTIL == 6, "layout: HOST_CLOCK_SLEEP_UNTIL");
+_Static_assert(HOST_CLOCK_SHIFTED_TIMESTAMP == 7, "layout: HOST_CLOCK_SHIFTED_TIMESTAMP");
+_Static_assert(HOST_SELECT_SLEEP == 8, "layout: HOST_SELECT_SLEEP");
+_Static_assert(sizeof(ChimiConstructor) == 28, "layout: sizeof(ChimiConstructor)");
+_Static_assert(offsetof(ChimiConstructor, type_name) == 0, "layout: offsetof(ChimiConstructor, type_name)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->type_name) == 4, "layout: sizeof(((ChimiConstructor *)0)->type_name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->type_name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->type_name)");
+_Static_assert(offsetof(ChimiConstructor, variant_name) == 4, "layout: offsetof(ChimiConstructor, variant_name)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->variant_name) == 4, "layout: sizeof(((ChimiConstructor *)0)->variant_name)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->variant_name) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->variant_name)");
+_Static_assert(offsetof(ChimiConstructor, fields_offset) == 8, "layout: offsetof(ChimiConstructor, fields_offset)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->fields_offset) == 4, "layout: sizeof(((ChimiConstructor *)0)->fields_offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->fields_offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->fields_offset)");
+_Static_assert(offsetof(ChimiConstructor, fields_length) == 12, "layout: offsetof(ChimiConstructor, fields_length)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->fields_length) == 4, "layout: sizeof(((ChimiConstructor *)0)->fields_length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->fields_length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->fields_length)");
+_Static_assert(offsetof(ChimiConstructor, outcome_success) == 16, "layout: offsetof(ChimiConstructor, outcome_success)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->outcome_success) == 4, "layout: sizeof(((ChimiConstructor *)0)->outcome_success)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->outcome_success) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->outcome_success)");
+_Static_assert(offsetof(ChimiConstructor, ordinal) == 20, "layout: offsetof(ChimiConstructor, ordinal)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->ordinal) == 4, "layout: sizeof(((ChimiConstructor *)0)->ordinal)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->ordinal) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->ordinal)");
+_Static_assert(offsetof(ChimiConstructor, program_exit) == 24, "layout: offsetof(ChimiConstructor, program_exit)");
+_Static_assert(sizeof(((ChimiConstructor *)0)->program_exit) == 4, "layout: sizeof(((ChimiConstructor *)0)->program_exit)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->program_exit) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiConstructor *)0)->program_exit)");
+_Static_assert(CHIMI_INTRINSIC_MAP_EMPTY == 3, "layout: CHIMI_INTRINSIC_MAP_EMPTY");
+_Static_assert(CHIMI_INTRINSIC_MAP_GET == 4, "layout: CHIMI_INTRINSIC_MAP_GET");
+_Static_assert(CHIMI_INTRINSIC_MAP_PUT == 5, "layout: CHIMI_INTRINSIC_MAP_PUT");
+_Static_assert(CHIMI_INTRINSIC_MAP_REMOVE == 133, "layout: CHIMI_INTRINSIC_MAP_REMOVE");
+_Static_assert(CHIMI_INTRINSIC_MAP_SIZE == 134, "layout: CHIMI_INTRINSIC_MAP_SIZE");
+_Static_assert(CHIMI_INTRINSIC_MAP_REDUCE_ENTRIES == 135, "layout: CHIMI_INTRINSIC_MAP_REDUCE_ENTRIES");
+_Static_assert(CHIMI_INTRINSIC_SET_EMPTY == 136, "layout: CHIMI_INTRINSIC_SET_EMPTY");
+_Static_assert(CHIMI_INTRINSIC_SET_CONTAINS == 137, "layout: CHIMI_INTRINSIC_SET_CONTAINS");
+_Static_assert(CHIMI_INTRINSIC_SET_ADD == 138, "layout: CHIMI_INTRINSIC_SET_ADD");
+_Static_assert(CHIMI_INTRINSIC_SET_REMOVE == 139, "layout: CHIMI_INTRINSIC_SET_REMOVE");
+_Static_assert(CHIMI_INTRINSIC_SET_SIZE == 140, "layout: CHIMI_INTRINSIC_SET_SIZE");
+_Static_assert(CHIMI_INTRINSIC_SET_REDUCE_ITEMS == 141, "layout: CHIMI_INTRINSIC_SET_REDUCE_ITEMS");
+_Static_assert(CHIMI_CONSTRUCTOR_OPTION_SOME == 6, "layout: CHIMI_CONSTRUCTOR_OPTION_SOME");
+_Static_assert(CHIMI_CONSTRUCTOR_CONSOLE_WRITE_FAILED == 0, "layout: CHIMI_CONSTRUCTOR_CONSOLE_WRITE_FAILED");
+_Static_assert(CHIMI_CONSTRUCTOR_FILE_CLOSE == 1, "layout: CHIMI_CONSTRUCTOR_FILE_CLOSE");
+_Static_assert(CHIMI_CONSTRUCTOR_FILE_LINE_TOO_LONG == 2, "layout: CHIMI_CONSTRUCTOR_FILE_LINE_TOO_LONG");
+_Static_assert(CHIMI_CONSTRUCTOR_FILE_OPEN == 3, "layout: CHIMI_CONSTRUCTOR_FILE_OPEN");
+_Static_assert(CHIMI_CONSTRUCTOR_FILE_READ == 4, "layout: CHIMI_CONSTRUCTOR_FILE_READ");
+_Static_assert(CHIMI_CONSTRUCTOR_UTF8_INVALID == 5, "layout: CHIMI_CONSTRUCTOR_UTF8_INVALID");
+_Static_assert(CHIMI_CONSTRUCTOR_CHANNEL_SEND_CLOSED == 17, "layout: CHIMI_CONSTRUCTOR_CHANNEL_SEND_CLOSED");
+_Static_assert(CHIMI_CONSTRUCTOR_CHANNEL_SEND_ABORTED == 18, "layout: CHIMI_CONSTRUCTOR_CHANNEL_SEND_ABORTED");
+_Static_assert(CHIMI_CONSTRUCTOR_CHANNEL_RECEIVED == 19, "layout: CHIMI_CONSTRUCTOR_CHANNEL_RECEIVED");
+_Static_assert(CHIMI_CONSTRUCTOR_CHANNEL_DRAINED == 20, "layout: CHIMI_CONSTRUCTOR_CHANNEL_DRAINED");
+_Static_assert(CHIMI_CONSTRUCTOR_CHANNEL_ABORTED == 21, "layout: CHIMI_CONSTRUCTOR_CHANNEL_ABORTED");
+_Static_assert(CHIMI_CONSTRUCTOR_INT_PARSE_EMPTY == 22, "layout: CHIMI_CONSTRUCTOR_INT_PARSE_EMPTY");
+_Static_assert(CHIMI_CONSTRUCTOR_INT_PARSE_INVALID_DIGIT == 23, "layout: CHIMI_CONSTRUCTOR_INT_PARSE_INVALID_DIGIT");
+_Static_assert(CHIMI_CONSTRUCTOR_INT_PARSE_OUT_OF_RANGE == 24, "layout: CHIMI_CONSTRUCTOR_INT_PARSE_OUT_OF_RANGE");
+_Static_assert(CHIMI_CONSTRUCTOR_FLOAT_PARSE_EMPTY == 25, "layout: CHIMI_CONSTRUCTOR_FLOAT_PARSE_EMPTY");
+_Static_assert(CHIMI_CONSTRUCTOR_FLOAT_PARSE_INVALID == 26, "layout: CHIMI_CONSTRUCTOR_FLOAT_PARSE_INVALID");
+_Static_assert(CHIMI_CONSTRUCTOR_FLOAT_PARSE_OUT_OF_RANGE == 27, "layout: CHIMI_CONSTRUCTOR_FLOAT_PARSE_OUT_OF_RANGE");
+_Static_assert(CHIMI_CONSTRUCTOR_FLOAT_NOT_INTEGER == 28, "layout: CHIMI_CONSTRUCTOR_FLOAT_NOT_INTEGER");
+_Static_assert(CHIMI_CONSTRUCTOR_FLOAT_OUT_OF_RANGE == 29, "layout: CHIMI_CONSTRUCTOR_FLOAT_OUT_OF_RANGE");
+_Static_assert(CHIMI_CONSTRUCTOR_OPTION_NONE == 7, "layout: CHIMI_CONSTRUCTOR_OPTION_NONE");
+_Static_assert(CHIMI_CONSTRUCTOR_DOWN_RETURNED == 44, "layout: CHIMI_CONSTRUCTOR_DOWN_RETURNED");
+_Static_assert(CHIMI_CONSTRUCTOR_TIMEOUT_TIMED_OUT == 43, "layout: CHIMI_CONSTRUCTOR_TIMEOUT_TIMED_OUT");
+_Static_assert(CHIMI_CONSTRUCTOR_RESULT_OK == 49, "layout: CHIMI_CONSTRUCTOR_RESULT_OK");
+_Static_assert(CHIMI_CONSTRUCTOR_RESULT_ERR == 50, "layout: CHIMI_CONSTRUCTOR_RESULT_ERR");
+_Static_assert(CHIMI_INTRINSIC_JSON_DECODE == 142, "layout: CHIMI_INTRINSIC_JSON_DECODE");
+_Static_assert(CHIMI_INTRINSIC_JSON_ENCODE == 143, "layout: CHIMI_INTRINSIC_JSON_ENCODE");
+_Static_assert(CHIMI_INTRINSIC_JSON_INT == 144, "layout: CHIMI_INTRINSIC_JSON_INT");
+_Static_assert(CHIMI_INTRINSIC_JSON_NUMBER_TO_INT == 145, "layout: CHIMI_INTRINSIC_JSON_NUMBER_TO_INT");
+_Static_assert(CHIMI_INTRINSIC_JSON_NUMBER_TO_DECIMAL == 146, "layout: CHIMI_INTRINSIC_JSON_NUMBER_TO_DECIMAL");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_SCALED == 147, "layout: CHIMI_INTRINSIC_DECIMAL_SCALED");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_READ == 148, "layout: CHIMI_INTRINSIC_DECIMAL_READ");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_TO_TEXT == 149, "layout: CHIMI_INTRINSIC_DECIMAL_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_ADD_CHECKED == 150, "layout: CHIMI_INTRINSIC_DECIMAL_ADD_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_SUBTRACT_CHECKED == 151, "layout: CHIMI_INTRINSIC_DECIMAL_SUBTRACT_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_MULTIPLY_CHECKED == 152, "layout: CHIMI_INTRINSIC_DECIMAL_MULTIPLY_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_DIVIDE_ROUNDED == 153, "layout: CHIMI_INTRINSIC_DECIMAL_DIVIDE_ROUNDED");
+_Static_assert(CHIMI_INTRINSIC_DECIMAL_TO_FLOAT == 154, "layout: CHIMI_INTRINSIC_DECIMAL_TO_FLOAT");
+_Static_assert(CHIMI_INTRINSIC_BYTES_FROM == 155, "layout: CHIMI_INTRINSIC_BYTES_FROM");
+_Static_assert(CHIMI_INTRINSIC_BYTES_LENGTH == 156, "layout: CHIMI_INTRINSIC_BYTES_LENGTH");
+_Static_assert(CHIMI_INTRINSIC_BYTES_GET == 157, "layout: CHIMI_INTRINSIC_BYTES_GET");
+_Static_assert(CHIMI_INTRINSIC_BYTES_INDEX_OF == 158, "layout: CHIMI_INTRINSIC_BYTES_INDEX_OF");
+_Static_assert(CHIMI_INTRINSIC_BYTES_CONCAT == 159, "layout: CHIMI_INTRINSIC_BYTES_CONCAT");
+_Static_assert(CHIMI_INTRINSIC_BYTES_SLICE == 160, "layout: CHIMI_INTRINSIC_BYTES_SLICE");
+_Static_assert(CHIMI_INTRINSIC_BYTES_TO_LIST == 161, "layout: CHIMI_INTRINSIC_BYTES_TO_LIST");
+_Static_assert(CHIMI_INTRINSIC_BYTES_FROM_TEXT == 162, "layout: CHIMI_INTRINSIC_BYTES_FROM_TEXT");
+_Static_assert(CHIMI_INTRINSIC_BYTES_TO_TEXT_LOSSY == 163, "layout: CHIMI_INTRINSIC_BYTES_TO_TEXT_LOSSY");
+_Static_assert(CHIMI_INTRINSIC_BYTES_VALID_UTF8_LENGTH == 164, "layout: CHIMI_INTRINSIC_BYTES_VALID_UTF8_LENGTH");
+_Static_assert(CHIMI_INTRINSIC_BYTES_READ_INT_CODE == 165, "layout: CHIMI_INTRINSIC_BYTES_READ_INT_CODE");
+_Static_assert(CHIMI_INTRINSIC_BYTES_INT_BYTES == 166, "layout: CHIMI_INTRINSIC_BYTES_INT_BYTES");
+_Static_assert(CHIMI_INTRINSIC_EMBED_BYTES == 168, "layout: CHIMI_INTRINSIC_EMBED_BYTES");
+_Static_assert(CHIMI_INTRINSIC_HTTP_COUNT_ENDS == 216, "layout: CHIMI_INTRINSIC_HTTP_COUNT_ENDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_NANOSECONDS == 41, "layout: CHIMI_INTRINSIC_DURATION_NANOSECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_MICROSECONDS == 42, "layout: CHIMI_INTRINSIC_DURATION_MICROSECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_MILLISECONDS == 43, "layout: CHIMI_INTRINSIC_DURATION_MILLISECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_SECONDS == 44, "layout: CHIMI_INTRINSIC_DURATION_SECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_MINUTES == 45, "layout: CHIMI_INTRINSIC_DURATION_MINUTES");
+_Static_assert(CHIMI_INTRINSIC_DURATION_HOURS == 46, "layout: CHIMI_INTRINSIC_DURATION_HOURS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_TO_NANOSECONDS == 47, "layout: CHIMI_INTRINSIC_DURATION_TO_NANOSECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_TO_MICROSECONDS == 48, "layout: CHIMI_INTRINSIC_DURATION_TO_MICROSECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_TO_MILLISECONDS == 49, "layout: CHIMI_INTRINSIC_DURATION_TO_MILLISECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_TO_SECONDS == 50, "layout: CHIMI_INTRINSIC_DURATION_TO_SECONDS");
+_Static_assert(CHIMI_INTRINSIC_DURATION_ADD == 51, "layout: CHIMI_INTRINSIC_DURATION_ADD");
+_Static_assert(CHIMI_INTRINSIC_DURATION_SUBTRACT == 52, "layout: CHIMI_INTRINSIC_DURATION_SUBTRACT");
+_Static_assert(CHIMI_INTRINSIC_DURATION_MULTIPLY == 53, "layout: CHIMI_INTRINSIC_DURATION_MULTIPLY");
+_Static_assert(CHIMI_INTRINSIC_DURATION_DIVIDE == 54, "layout: CHIMI_INTRINSIC_DURATION_DIVIDE");
+_Static_assert(CHIMI_INTRINSIC_DURATION_NEGATE == 55, "layout: CHIMI_INTRINSIC_DURATION_NEGATE");
+_Static_assert(CHIMI_INTRINSIC_DURATION_ABSOLUTE == 56, "layout: CHIMI_INTRINSIC_DURATION_ABSOLUTE");
+_Static_assert(CHIMI_INTRINSIC_DURATION_TO_TEXT == 57, "layout: CHIMI_INTRINSIC_DURATION_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_DURATION_PARSE == 58, "layout: CHIMI_INTRINSIC_DURATION_PARSE");
+_Static_assert(CHIMI_INTRINSIC_DEBUG_CRASH == 114, "layout: CHIMI_INTRINSIC_DEBUG_CRASH");
+_Static_assert(CHIMI_INTRINSIC_OPTION_UNWRAP_OR_FAIL == 115, "layout: CHIMI_INTRINSIC_OPTION_UNWRAP_OR_FAIL");
+_Static_assert(CHIMI_INTRINSIC_TEXT_CONCAT == 116, "layout: CHIMI_INTRINSIC_TEXT_CONCAT");
+_Static_assert(CHIMI_INTRINSIC_TEXT_BYTE_LENGTH == 117, "layout: CHIMI_INTRINSIC_TEXT_BYTE_LENGTH");
+_Static_assert(CHIMI_INTRINSIC_TEXT_BYTE_SLICE == 118, "layout: CHIMI_INTRINSIC_TEXT_BYTE_SLICE");
+_Static_assert(CHIMI_INTRINSIC_TEXT_CONTAINS == 119, "layout: CHIMI_INTRINSIC_TEXT_CONTAINS");
+_Static_assert(CHIMI_INTRINSIC_TEXT_STARTS_WITH == 120, "layout: CHIMI_INTRINSIC_TEXT_STARTS_WITH");
+_Static_assert(CHIMI_INTRINSIC_TEXT_ENDS_WITH == 121, "layout: CHIMI_INTRINSIC_TEXT_ENDS_WITH");
+_Static_assert(CHIMI_INTRINSIC_TEXT_SPLIT == 122, "layout: CHIMI_INTRINSIC_TEXT_SPLIT");
+_Static_assert(CHIMI_INTRINSIC_TEXT_REPLACE == 123, "layout: CHIMI_INTRINSIC_TEXT_REPLACE");
+_Static_assert(CHIMI_INTRINSIC_TEXT_TRIM_START == 124, "layout: CHIMI_INTRINSIC_TEXT_TRIM_START");
+_Static_assert(CHIMI_INTRINSIC_TEXT_TRIM_END == 125, "layout: CHIMI_INTRINSIC_TEXT_TRIM_END");
+_Static_assert(CHIMI_INTRINSIC_TEXT_LOWERCASE == 126, "layout: CHIMI_INTRINSIC_TEXT_LOWERCASE");
+_Static_assert(CHIMI_INTRINSIC_TEXT_UPPERCASE == 127, "layout: CHIMI_INTRINSIC_TEXT_UPPERCASE");
+_Static_assert(CHIMI_INTRINSIC_TEXT_GRAPHEMES == 128, "layout: CHIMI_INTRINSIC_TEXT_GRAPHEMES");
+_Static_assert(CHIMI_INTRINSIC_LIST_GET == 129, "layout: CHIMI_INTRINSIC_LIST_GET");
+_Static_assert(CHIMI_INTRINSIC_LIST_PUSH == 130, "layout: CHIMI_INTRINSIC_LIST_PUSH");
+_Static_assert(CHIMI_INTRINSIC_LIST_SLICE == 131, "layout: CHIMI_INTRINSIC_LIST_SLICE");
+_Static_assert(CHIMI_INTRINSIC_LIST_SET == 132, "layout: CHIMI_INTRINSIC_LIST_SET");
+_Static_assert(CHIMI_INTRINSIC_TASK_START == 8, "layout: CHIMI_INTRINSIC_TASK_START");
+_Static_assert(CHIMI_INTRINSIC_TASK_RESULT == 9, "layout: CHIMI_INTRINSIC_TASK_RESULT");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_SLEEP == 59, "layout: CHIMI_INTRINSIC_CLOCK_SLEEP");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_NOW == 60, "layout: CHIMI_INTRINSIC_CLOCK_NOW");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_TIMESTAMP == 61, "layout: CHIMI_INTRINSIC_CLOCK_TIMESTAMP");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_SINCE == 62, "layout: CHIMI_INTRINSIC_CLOCK_SINCE");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_SLEEP_UNTIL == 63, "layout: CHIMI_INTRINSIC_CLOCK_SLEEP_UNTIL");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_ADD == 64, "layout: CHIMI_INTRINSIC_CLOCK_ADD");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_BETWEEN == 65, "layout: CHIMI_INTRINSIC_CLOCK_BETWEEN");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_TIMESTAMP_TO_TEXT == 66, "layout: CHIMI_INTRINSIC_CLOCK_TIMESTAMP_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_UNIX_NANOSECONDS == 67, "layout: CHIMI_INTRINSIC_CLOCK_UNIX_NANOSECONDS");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_FROM_UNIX_NANOSECONDS == 68, "layout: CHIMI_INTRINSIC_CLOCK_FROM_UNIX_NANOSECONDS");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_TIMESTAMP_BETWEEN == 69, "layout: CHIMI_INTRINSIC_CLOCK_TIMESTAMP_BETWEEN");
+_Static_assert(CHIMI_INTRINSIC_CLOCK_STARTING_AT == 70, "layout: CHIMI_INTRINSIC_CLOCK_STARTING_AT");
+_Static_assert(CHIMI_INTRINSIC_TASK_TIMEOUT == 71, "layout: CHIMI_INTRINSIC_TASK_TIMEOUT");
+_Static_assert(CHIMI_INTRINSIC_TASK_DEADLINE == 72, "layout: CHIMI_INTRINSIC_TASK_DEADLINE");
+_Static_assert(CHIMI_INTRINSIC_SELECT_RECEIVE == 76, "layout: CHIMI_INTRINSIC_SELECT_RECEIVE");
+_Static_assert(CHIMI_INTRINSIC_SELECT_INBOX == 77, "layout: CHIMI_INTRINSIC_SELECT_INBOX");
+_Static_assert(CHIMI_INTRINSIC_SELECT_TASK == 78, "layout: CHIMI_INTRINSIC_SELECT_TASK");
+_Static_assert(CHIMI_INTRINSIC_SELECT_AFTER == 79, "layout: CHIMI_INTRINSIC_SELECT_AFTER");
+_Static_assert(CHIMI_INTRINSIC_SELECT_AT == 80, "layout: CHIMI_INTRINSIC_SELECT_AT");
+_Static_assert(CHIMI_INTRINSIC_SELECT_FIRST == 81, "layout: CHIMI_INTRINSIC_SELECT_FIRST");
+_Static_assert(CHIMI_INTRINSIC_SELECT_WATCH == 90, "layout: CHIMI_INTRINSIC_SELECT_WATCH");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_SPEC == 91, "layout: CHIMI_INTRINSIC_PROCESS_SPEC");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_REGISTER == 92, "layout: CHIMI_INTRINSIC_PROCESS_REGISTER");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_HANDOFF_SPEC == 100, "layout: CHIMI_INTRINSIC_PROCESS_HANDOFF_SPEC");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_PROCESS == 101, "layout: CHIMI_INTRINSIC_SUPERVISOR_PROCESS");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_SUPERVISOR == 102, "layout: CHIMI_INTRINSIC_SUPERVISOR_SUPERVISOR");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_POLICY == 103, "layout: CHIMI_INTRINSIC_SUPERVISOR_POLICY");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_RESTARTS == 104, "layout: CHIMI_INTRINSIC_SUPERVISOR_RESTARTS");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_START == 105, "layout: CHIMI_INTRINSIC_SUPERVISOR_START");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_START_PROCESS == 106, "layout: CHIMI_INTRINSIC_SUPERVISOR_START_PROCESS");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_START_SUPERVISOR == 107, "layout: CHIMI_INTRINSIC_SUPERVISOR_START_SUPERVISOR");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_START_HANDOFF == 108, "layout: CHIMI_INTRINSIC_SUPERVISOR_START_HANDOFF");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_RECEIVE == 93, "layout: CHIMI_INTRINSIC_PROCESS_RECEIVE");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_SEND == 94, "layout: CHIMI_INTRINSIC_PROCESS_SEND");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_OWN_ADDRESS == 95, "layout: CHIMI_INTRINSIC_PROCESS_OWN_ADDRESS");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_QUEUED == 96, "layout: CHIMI_INTRINSIC_PROCESS_QUEUED");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_CAPACITY == 97, "layout: CHIMI_INTRINSIC_PROCESS_CAPACITY");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_MONITOR == 98, "layout: CHIMI_INTRINSIC_PROCESS_MONITOR");
+_Static_assert(CHIMI_INTRINSIC_PROCESS_UNMONITOR == 99, "layout: CHIMI_INTRINSIC_PROCESS_UNMONITOR");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_ADDRESS == 109, "layout: CHIMI_INTRINSIC_SUPERVISOR_ADDRESS");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_REMOVE_PROCESS == 110, "layout: CHIMI_INTRINSIC_SUPERVISOR_REMOVE_PROCESS");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_REMOVE_SUPERVISOR == 111, "layout: CHIMI_INTRINSIC_SUPERVISOR_REMOVE_SUPERVISOR");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_STOP == 112, "layout: CHIMI_INTRINSIC_SUPERVISOR_STOP");
+_Static_assert(CHIMI_INTRINSIC_SUPERVISOR_WAIT == 113, "layout: CHIMI_INTRINSIC_SUPERVISOR_WAIT");
+_Static_assert(CHIMI_INTRINSIC_TASK_ALL == 73, "layout: CHIMI_INTRINSIC_TASK_ALL");
+_Static_assert(CHIMI_INTRINSIC_TASK_RESULTS == 74, "layout: CHIMI_INTRINSIC_TASK_RESULTS");
+_Static_assert(CHIMI_INTRINSIC_TASK_RACE == 75, "layout: CHIMI_INTRINSIC_TASK_RACE");
+_Static_assert(CHIMI_INTRINSIC_TASK_CANCEL == 10, "layout: CHIMI_INTRINSIC_TASK_CANCEL");
+_Static_assert(CHIMI_INTRINSIC_CHANNEL_SEND == 11, "layout: CHIMI_INTRINSIC_CHANNEL_SEND");
+_Static_assert(CHIMI_INTRINSIC_CHANNEL_RECEIVE == 12, "layout: CHIMI_INTRINSIC_CHANNEL_RECEIVE");
+_Static_assert(CHIMI_INTRINSIC_CHANNEL_CLOSE == 13, "layout: CHIMI_INTRINSIC_CHANNEL_CLOSE");
+_Static_assert(CHIMI_INTRINSIC_CHANNEL_ABORT == 14, "layout: CHIMI_INTRINSIC_CHANNEL_ABORT");
+_Static_assert(CHIMI_INTRINSIC_CHANNEL_BOUNDED == 15, "layout: CHIMI_INTRINSIC_CHANNEL_BOUNDED");
+_Static_assert(CHIMI_INTRINSIC_CHANNEL_ADD_RECEIVER == 82, "layout: CHIMI_INTRINSIC_CHANNEL_ADD_RECEIVER");
+_Static_assert(CHIMI_INTRINSIC_BROADCAST_BOUNDED == 83, "layout: CHIMI_INTRINSIC_BROADCAST_BOUNDED");
+_Static_assert(CHIMI_INTRINSIC_BROADCAST_PUBLISH == 84, "layout: CHIMI_INTRINSIC_BROADCAST_PUBLISH");
+_Static_assert(CHIMI_INTRINSIC_BROADCAST_SUBSCRIBE == 85, "layout: CHIMI_INTRINSIC_BROADCAST_SUBSCRIBE");
+_Static_assert(CHIMI_INTRINSIC_WATCH_STARTING_WITH == 86, "layout: CHIMI_INTRINSIC_WATCH_STARTING_WITH");
+_Static_assert(CHIMI_INTRINSIC_WATCH_PUBLISH == 87, "layout: CHIMI_INTRINSIC_WATCH_PUBLISH");
+_Static_assert(CHIMI_INTRINSIC_WATCH_SUBSCRIBE == 88, "layout: CHIMI_INTRINSIC_WATCH_SUBSCRIBE");
+_Static_assert(CHIMI_INTRINSIC_WATCH_RECEIVE == 89, "layout: CHIMI_INTRINSIC_WATCH_RECEIVE");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_CONTEXT == 169, "layout: CHIMI_INTRINSIC_CAUSE_CONTEXT");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_OF == 170, "layout: CHIMI_INTRINSIC_CAUSE_OF");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_KIND_CODE == 171, "layout: CHIMI_INTRINSIC_CAUSE_KIND_CODE");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_SUMMARY == 172, "layout: CHIMI_INTRINSIC_CAUSE_SUMMARY");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_FRAMES == 173, "layout: CHIMI_INTRINSIC_CAUSE_FRAMES");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_CAUSED_BY == 174, "layout: CHIMI_INTRINSIC_CAUSE_CAUSED_BY");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_SUPPRESSED == 175, "layout: CHIMI_INTRINSIC_CAUSE_SUPPRESSED");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_REASON_CODE == 176, "layout: CHIMI_INTRINSIC_CAUSE_REASON_CODE");
+_Static_assert(CHIMI_INTRINSIC_CAUSE_TO_TEXT == 177, "layout: CHIMI_INTRINSIC_CAUSE_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_RESOURCE_SCOPED == 182, "layout: CHIMI_INTRINSIC_RESOURCE_SCOPED");
+_Static_assert(CHIMI_INTRINSIC_TEST_CAPTURE_DEFECT == 183, "layout: CHIMI_INTRINSIC_TEST_CAPTURE_DEFECT");
+_Static_assert(CHIMI_INTRINSIC_TEST_ASSERT_EQUAL == 178, "layout: CHIMI_INTRINSIC_TEST_ASSERT_EQUAL");
+_Static_assert(CHIMI_INTRINSIC_TEST_ASSERT_NOT_EQUAL == 179, "layout: CHIMI_INTRINSIC_TEST_ASSERT_NOT_EQUAL");
+_Static_assert(CHIMI_INTRINSIC_TEST_ASSERT == 180, "layout: CHIMI_INTRINSIC_TEST_ASSERT");
+_Static_assert(CHIMI_INTRINSIC_TEST_FAIL == 181, "layout: CHIMI_INTRINSIC_TEST_FAIL");
+_Static_assert(CHIMI_INTRINSIC_TEST_RECORDER == 184, "layout: CHIMI_INTRINSIC_TEST_RECORDER");
+_Static_assert(CHIMI_INTRINSIC_TEST_RECORD == 185, "layout: CHIMI_INTRINSIC_TEST_RECORD");
+_Static_assert(CHIMI_INTRINSIC_TEST_RECORDED == 186, "layout: CHIMI_INTRINSIC_TEST_RECORDED");
+_Static_assert(CHIMI_INTRINSIC_TEST_SCRIPT == 187, "layout: CHIMI_INTRINSIC_TEST_SCRIPT");
+_Static_assert(CHIMI_INTRINSIC_TEST_NEXT == 188, "layout: CHIMI_INTRINSIC_TEST_NEXT");
+_Static_assert(CHIMI_INTRINSIC_TEST_MAILBOX == 189, "layout: CHIMI_INTRINSIC_TEST_MAILBOX");
+_Static_assert(CHIMI_INTRINSIC_TEST_RECEIVED == 190, "layout: CHIMI_INTRINSIC_TEST_RECEIVED");
+_Static_assert(CHIMI_INTRINSIC_IO_PATH == 0, "layout: CHIMI_INTRINSIC_IO_PATH");
+_Static_assert(CHIMI_INTRINSIC_LIST_LENGTH == 2, "layout: CHIMI_INTRINSIC_LIST_LENGTH");
+_Static_assert(CHIMI_INTRINSIC_TEXT_APPEND == 6, "layout: CHIMI_INTRINSIC_TEXT_APPEND");
+_Static_assert(CHIMI_INTRINSIC_TEXT_EQUAL == 7, "layout: CHIMI_INTRINSIC_TEXT_EQUAL");
+_Static_assert(CHIMI_INTRINSIC_INT_PARSE == 16, "layout: CHIMI_INTRINSIC_INT_PARSE");
+_Static_assert(CHIMI_INTRINSIC_INT_TO_TEXT == 17, "layout: CHIMI_INTRINSIC_INT_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_INT_ADD_CHECKED == 18, "layout: CHIMI_INTRINSIC_INT_ADD_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_INT_SUBTRACT_CHECKED == 19, "layout: CHIMI_INTRINSIC_INT_SUBTRACT_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_INT_MULTIPLY_CHECKED == 20, "layout: CHIMI_INTRINSIC_INT_MULTIPLY_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_INT_DIVIDE_CHECKED == 21, "layout: CHIMI_INTRINSIC_INT_DIVIDE_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_INT_REMAINDER_CHECKED == 22, "layout: CHIMI_INTRINSIC_INT_REMAINDER_CHECKED");
+_Static_assert(CHIMI_INTRINSIC_INT_MODULO == 23, "layout: CHIMI_INTRINSIC_INT_MODULO");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_FROM_INT == 24, "layout: CHIMI_INTRINSIC_FLOAT_FROM_INT");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_TRUNCATE == 25, "layout: CHIMI_INTRINSIC_FLOAT_TRUNCATE");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_FLOOR == 26, "layout: CHIMI_INTRINSIC_FLOAT_FLOOR");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_CEILING == 27, "layout: CHIMI_INTRINSIC_FLOAT_CEILING");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_ROUND == 28, "layout: CHIMI_INTRINSIC_FLOAT_ROUND");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_TO_INT == 29, "layout: CHIMI_INTRINSIC_FLOAT_TO_INT");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_TO_TEXT == 30, "layout: CHIMI_INTRINSIC_FLOAT_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_FLOAT_PARSE == 31, "layout: CHIMI_INTRINSIC_FLOAT_PARSE");
+_Static_assert(CHIMI_INTRINSIC_DEBUG_RENDER == 32, "layout: CHIMI_INTRINSIC_DEBUG_RENDER");
+_Static_assert(CHIMI_INTRINSIC_DEBUG_RENDER_INDENTED == 33, "layout: CHIMI_INTRINSIC_DEBUG_RENDER_INDENTED");
+_Static_assert(CHIMI_INTRINSIC_RANGE_START == 37, "layout: CHIMI_INTRINSIC_RANGE_START");
+_Static_assert(CHIMI_INTRINSIC_RANGE_END == 38, "layout: CHIMI_INTRINSIC_RANGE_END");
+_Static_assert(CHIMI_INTRINSIC_RANGE_LENGTH == 39, "layout: CHIMI_INTRINSIC_RANGE_LENGTH");
+_Static_assert(CHIMI_INTRINSIC_RANGE_CONTAINS == 40, "layout: CHIMI_INTRINSIC_RANGE_CONTAINS");
+_Static_assert(CHIMI_INTRINSIC_BINDING_CALL == 191, "layout: CHIMI_INTRINSIC_BINDING_CALL");
+_Static_assert(CHIMI_INTRINSIC_PATH_FROM == 192, "layout: CHIMI_INTRINSIC_PATH_FROM");
+_Static_assert(CHIMI_INTRINSIC_PATH_TO_TEXT == 193, "layout: CHIMI_INTRINSIC_PATH_TO_TEXT");
+_Static_assert(CHIMI_INTRINSIC_ENV_HOST_VARIABLES == 194, "layout: CHIMI_INTRINSIC_ENV_HOST_VARIABLES");
+_Static_assert(CHIMI_INTRINSIC_ENV_HOST_CURRENT_DIRECTORY == 195, "layout: CHIMI_INTRINSIC_ENV_HOST_CURRENT_DIRECTORY");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_OPEN == 196, "layout: CHIMI_INTRINSIC_FS_HOST_OPEN");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_CREATE == 197, "layout: CHIMI_INTRINSIC_FS_HOST_CREATE");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_READ == 198, "layout: CHIMI_INTRINSIC_FS_HOST_READ");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_WRITE == 199, "layout: CHIMI_INTRINSIC_FS_HOST_WRITE");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_CLOSE == 200, "layout: CHIMI_INTRINSIC_FS_HOST_CLOSE");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_METADATA == 201, "layout: CHIMI_INTRINSIC_FS_HOST_METADATA");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_LIST == 202, "layout: CHIMI_INTRINSIC_FS_HOST_LIST");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_CREATE_DIRECTORY == 203, "layout: CHIMI_INTRINSIC_FS_HOST_CREATE_DIRECTORY");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_REMOVE == 204, "layout: CHIMI_INTRINSIC_FS_HOST_REMOVE");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_RENAME == 205, "layout: CHIMI_INTRINSIC_FS_HOST_RENAME");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_IS_DIRECTORY == 206, "layout: CHIMI_INTRINSIC_FS_HOST_IS_DIRECTORY");
+_Static_assert(CHIMI_INTRINSIC_FS_HOST_TEMPORARY_DIRECTORY == 207, "layout: CHIMI_INTRINSIC_FS_HOST_TEMPORARY_DIRECTORY");
+_Static_assert(CHIMI_INTRINSIC_FS_TEST_ROOT == 208, "layout: CHIMI_INTRINSIC_FS_TEST_ROOT");
+_Static_assert(CHIMI_INTRINSIC_SIGNAL_HOST_INSTALL == 209, "layout: CHIMI_INTRINSIC_SIGNAL_HOST_INSTALL");
+_Static_assert(CHIMI_INTRINSIC_SIGNAL_HOST_WAIT == 210, "layout: CHIMI_INTRINSIC_SIGNAL_HOST_WAIT");
+_Static_assert(CHIMI_INTRINSIC_LOG_HOST_MINIMUM_LEVEL == 211, "layout: CHIMI_INTRINSIC_LOG_HOST_MINIMUM_LEVEL");
+_Static_assert(CHIMI_INTRINSIC_LOG_HOST_WRITE == 212, "layout: CHIMI_INTRINSIC_LOG_HOST_WRITE");
+_Static_assert(CHIMI_INTRINSIC_METRICS_HOST_ENABLED == 213, "layout: CHIMI_INTRINSIC_METRICS_HOST_ENABLED");
+_Static_assert(CHIMI_INTRINSIC_METRICS_HOST_RECORD == 214, "layout: CHIMI_INTRINSIC_METRICS_HOST_RECORD");
+_Static_assert(CHIMI_INTRINSIC_METRICS_HOST_DOCUMENT == 215, "layout: CHIMI_INTRINSIC_METRICS_HOST_DOCUMENT");
+_Static_assert(CHIMI_ADDRESS_TEST == 3, "layout: CHIMI_ADDRESS_TEST");
+_Static_assert(CHIMI_CONSTRUCTOR_DURATION_PARSE_EMPTY == 33, "layout: CHIMI_CONSTRUCTOR_DURATION_PARSE_EMPTY");
+_Static_assert(CHIMI_CONSTRUCTOR_DURATION_PARSE_INVALID == 34, "layout: CHIMI_CONSTRUCTOR_DURATION_PARSE_INVALID");
+_Static_assert(CHIMI_CONSTRUCTOR_PROCESS_SEND_FULL == 36, "layout: CHIMI_CONSTRUCTOR_PROCESS_SEND_FULL");
+_Static_assert(CHIMI_CONSTRUCTOR_PROCESS_SEND_UNAVAILABLE == 37, "layout: CHIMI_CONSTRUCTOR_PROCESS_SEND_UNAVAILABLE");
+_Static_assert(CHIMI_CONSTRUCTOR_RESTART_ON_DEFECT == 39, "layout: CHIMI_CONSTRUCTOR_RESTART_ON_DEFECT");
+_Static_assert(CHIMI_CONSTRUCTOR_START_CAPACITY_REACHED == 40, "layout: CHIMI_CONSTRUCTOR_START_CAPACITY_REACHED");
+_Static_assert(CHIMI_CONSTRUCTOR_START_NAME_TAKEN == 41, "layout: CHIMI_CONSTRUCTOR_START_NAME_TAKEN");
+_Static_assert(CHIMI_CONSTRUCTOR_START_STOPPED == 42, "layout: CHIMI_CONSTRUCTOR_START_STOPPED");
+_Static_assert(CHIMI_CONSTRUCTOR_HANDOFF_CAPACITY_REACHED == 51, "layout: CHIMI_CONSTRUCTOR_HANDOFF_CAPACITY_REACHED");
+_Static_assert(CHIMI_CONSTRUCTOR_HANDOFF_STOPPED == 52, "layout: CHIMI_CONSTRUCTOR_HANDOFF_STOPPED");
+_Static_assert(CHIMI_CONSTRUCTOR_DURATION_PARSE_OUT_OF_RANGE == 35, "layout: CHIMI_CONSTRUCTOR_DURATION_PARSE_OUT_OF_RANGE");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_NULL == 8, "layout: CHIMI_CONSTRUCTOR_JSON_NULL");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_BOOLEAN == 9, "layout: CHIMI_CONSTRUCTOR_JSON_BOOLEAN");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_NUMBER == 10, "layout: CHIMI_CONSTRUCTOR_JSON_NUMBER");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_TEXT == 11, "layout: CHIMI_CONSTRUCTOR_JSON_TEXT");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_ARRAY == 12, "layout: CHIMI_CONSTRUCTOR_JSON_ARRAY");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_OBJECT == 13, "layout: CHIMI_CONSTRUCTOR_JSON_OBJECT");
+_Static_assert(CHIMI_CONSTRUCTOR_DECODE_INVALID_JSON == 14, "layout: CHIMI_CONSTRUCTOR_DECODE_INVALID_JSON");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_NOT_INTEGER == 15, "layout: CHIMI_CONSTRUCTOR_JSON_NOT_INTEGER");
+_Static_assert(CHIMI_CONSTRUCTOR_JSON_OUT_OF_RANGE == 16, "layout: CHIMI_CONSTRUCTOR_JSON_OUT_OF_RANGE");
+_Static_assert(sizeof(MapNode) == 40, "layout: sizeof(MapNode)");
+_Static_assert(offsetof(MapNode, key) == 0, "layout: offsetof(MapNode, key)");
+_Static_assert(sizeof(((MapNode *)0)->key) == 8, "layout: sizeof(((MapNode *)0)->key)");
+_Static_assert(offsetof(MapNode, value) == 8, "layout: offsetof(MapNode, value)");
+_Static_assert(sizeof(((MapNode *)0)->value) == 8, "layout: sizeof(((MapNode *)0)->value)");
+_Static_assert(offsetof(MapNode, left) == 16, "layout: offsetof(MapNode, left)");
+_Static_assert(sizeof(((MapNode *)0)->left) == 8, "layout: sizeof(((MapNode *)0)->left)");
+_Static_assert(offsetof(MapNode, right) == 24, "layout: offsetof(MapNode, right)");
+_Static_assert(sizeof(((MapNode *)0)->right) == 8, "layout: sizeof(((MapNode *)0)->right)");
+_Static_assert(offsetof(MapNode, height) == 32, "layout: offsetof(MapNode, height)");
+_Static_assert(sizeof(((MapNode *)0)->height) == 2, "layout: sizeof(((MapNode *)0)->height)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((MapNode *)0)->height) == 2, "layout: CHIMI_LAYOUT_CLASS(((MapNode *)0)->height)");
+_Static_assert(sizeof(ChimiEnvironment) == 24, "layout: sizeof(ChimiEnvironment)");
+_Static_assert(offsetof(ChimiEnvironment, locals) == 0, "layout: offsetof(ChimiEnvironment, locals)");
+_Static_assert(sizeof(((ChimiEnvironment *)0)->locals) == 8, "layout: sizeof(((ChimiEnvironment *)0)->locals)");
+_Static_assert(offsetof(ChimiEnvironment, requirements) == 8, "layout: offsetof(ChimiEnvironment, requirements)");
+_Static_assert(sizeof(((ChimiEnvironment *)0)->requirements) == 8, "layout: sizeof(((ChimiEnvironment *)0)->requirements)");
+_Static_assert(offsetof(ChimiEnvironment, local_count) == 16, "layout: offsetof(ChimiEnvironment, local_count)");
+_Static_assert(sizeof(((ChimiEnvironment *)0)->local_count) == 4, "layout: sizeof(((ChimiEnvironment *)0)->local_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiEnvironment *)0)->local_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiEnvironment *)0)->local_count)");
+_Static_assert(sizeof(ChimiCallable) == 80, "layout: sizeof(ChimiCallable)");
+_Static_assert(offsetof(ChimiCallable, kind) == 0, "layout: offsetof(ChimiCallable, kind)");
+_Static_assert(sizeof(((ChimiCallable *)0)->kind) == 4, "layout: sizeof(((ChimiCallable *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->kind)");
+_Static_assert(offsetof(ChimiCallable, symbol) == 4, "layout: offsetof(ChimiCallable, symbol)");
+_Static_assert(sizeof(((ChimiCallable *)0)->symbol) == 4, "layout: sizeof(((ChimiCallable *)0)->symbol)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->symbol) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->symbol)");
+_Static_assert(offsetof(ChimiCallable, body) == 8, "layout: offsetof(ChimiCallable, body)");
+_Static_assert(sizeof(((ChimiCallable *)0)->body) == 4, "layout: sizeof(((ChimiCallable *)0)->body)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->body) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->body)");
+_Static_assert(offsetof(ChimiCallable, parameters_offset) == 12, "layout: offsetof(ChimiCallable, parameters_offset)");
+_Static_assert(sizeof(((ChimiCallable *)0)->parameters_offset) == 4, "layout: sizeof(((ChimiCallable *)0)->parameters_offset)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->parameters_offset) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->parameters_offset)");
+_Static_assert(offsetof(ChimiCallable, parameters_length) == 16, "layout: offsetof(ChimiCallable, parameters_length)");
+_Static_assert(sizeof(((ChimiCallable *)0)->parameters_length) == 4, "layout: sizeof(((ChimiCallable *)0)->parameters_length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->parameters_length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->parameters_length)");
+_Static_assert(offsetof(ChimiCallable, local_count) == 20, "layout: offsetof(ChimiCallable, local_count)");
+_Static_assert(sizeof(((ChimiCallable *)0)->local_count) == 4, "layout: sizeof(((ChimiCallable *)0)->local_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->local_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->local_count)");
+_Static_assert(offsetof(ChimiCallable, environment) == 24, "layout: offsetof(ChimiCallable, environment)");
+_Static_assert(sizeof(((ChimiCallable *)0)->environment) == 8, "layout: sizeof(((ChimiCallable *)0)->environment)");
+_Static_assert(offsetof(ChimiCallable, inner) == 32, "layout: offsetof(ChimiCallable, inner)");
+_Static_assert(sizeof(((ChimiCallable *)0)->inner) == 8, "layout: sizeof(((ChimiCallable *)0)->inner)");
+_Static_assert(offsetof(ChimiCallable, requirement) == 40, "layout: offsetof(ChimiCallable, requirement)");
+_Static_assert(sizeof(((ChimiCallable *)0)->requirement) == 4, "layout: sizeof(((ChimiCallable *)0)->requirement)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->requirement) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->requirement)");
+_Static_assert(offsetof(ChimiCallable, interface_symbol) == 44, "layout: offsetof(ChimiCallable, interface_symbol)");
+_Static_assert(sizeof(((ChimiCallable *)0)->interface_symbol) == 4, "layout: sizeof(((ChimiCallable *)0)->interface_symbol)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->interface_symbol) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->interface_symbol)");
+_Static_assert(offsetof(ChimiCallable, method) == 48, "layout: offsetof(ChimiCallable, method)");
+_Static_assert(sizeof(((ChimiCallable *)0)->method) == 4, "layout: sizeof(((ChimiCallable *)0)->method)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->method) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->method)");
+_Static_assert(offsetof(ChimiCallable, name) == 56, "layout: offsetof(ChimiCallable, name)");
+_Static_assert(sizeof(((ChimiCallable *)0)->name) == 8, "layout: sizeof(((ChimiCallable *)0)->name)");
+_Static_assert(offsetof(ChimiCallable, intrinsic) == 64, "layout: offsetof(ChimiCallable, intrinsic)");
+_Static_assert(sizeof(((ChimiCallable *)0)->intrinsic) == 4, "layout: sizeof(((ChimiCallable *)0)->intrinsic)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->intrinsic) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->intrinsic)");
+_Static_assert(offsetof(ChimiCallable, host) == 68, "layout: offsetof(ChimiCallable, host)");
+_Static_assert(sizeof(((ChimiCallable *)0)->host) == 4, "layout: sizeof(((ChimiCallable *)0)->host)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->host) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->host)");
+_Static_assert(offsetof(ChimiCallable, shift) == 72, "layout: offsetof(ChimiCallable, shift)");
+_Static_assert(sizeof(((ChimiCallable *)0)->shift) == 8, "layout: sizeof(((ChimiCallable *)0)->shift)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->shift) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiCallable *)0)->shift)");
+_Static_assert(sizeof(ChimiControl) == 40, "layout: sizeof(ChimiControl)");
+_Static_assert(offsetof(ChimiControl, kind) == 0, "layout: offsetof(ChimiControl, kind)");
+_Static_assert(sizeof(((ChimiControl *)0)->kind) == 4, "layout: sizeof(((ChimiControl *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiControl *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiControl *)0)->kind)");
+_Static_assert(offsetof(ChimiControl, value) == 8, "layout: offsetof(ChimiControl, value)");
+_Static_assert(sizeof(((ChimiControl *)0)->value) == 8, "layout: sizeof(((ChimiControl *)0)->value)");
+_Static_assert(offsetof(ChimiControl, message) == 16, "layout: offsetof(ChimiControl, message)");
+_Static_assert(sizeof(((ChimiControl *)0)->message) == 8, "layout: sizeof(((ChimiControl *)0)->message)");
+_Static_assert(offsetof(ChimiControl, node) == 24, "layout: offsetof(ChimiControl, node)");
+_Static_assert(sizeof(((ChimiControl *)0)->node) == 8, "layout: sizeof(((ChimiControl *)0)->node)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiControl *)0)->node) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiControl *)0)->node)");
+_Static_assert(offsetof(ChimiControl, cause) == 32, "layout: offsetof(ChimiControl, cause)");
+_Static_assert(sizeof(((ChimiControl *)0)->cause) == 8, "layout: sizeof(((ChimiControl *)0)->cause)");
+_Static_assert(sizeof(ChimiValue) == 48, "layout: sizeof(ChimiValue)");
+_Static_assert(_Alignof(ChimiValue) == 8, "layout: _Alignof(ChimiValue)");
+_Static_assert(offsetof(ChimiValue, kind) == 0, "layout: offsetof(ChimiValue, kind)");
+_Static_assert(sizeof(((ChimiValue *)0)->kind) == 4, "layout: sizeof(((ChimiValue *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->kind)");
+_Static_assert(offsetof(ChimiValue, as) == 8, "layout: offsetof(ChimiValue, as)");
+_Static_assert(sizeof(((ChimiValue *)0)->as) == 40, "layout: sizeof(((ChimiValue *)0)->as)");
+_Static_assert(offsetof(ChimiValue, as.integer) == 8, "layout: offsetof(ChimiValue, as.integer)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.integer) == 8, "layout: sizeof(((ChimiValue *)0)->as.integer)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.integer) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.integer)");
+_Static_assert(offsetof(ChimiValue, as.floating) == 8, "layout: offsetof(ChimiValue, as.floating)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.floating) == 8, "layout: sizeof(((ChimiValue *)0)->as.floating)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.floating) == 4, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.floating)");
+_Static_assert(offsetof(ChimiValue, as.boolean) == 8, "layout: offsetof(ChimiValue, as.boolean)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.boolean) == 1, "layout: sizeof(((ChimiValue *)0)->as.boolean)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.boolean) == 3, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.boolean)");
+_Static_assert(offsetof(ChimiValue, as.callable) == 8, "layout: offsetof(ChimiValue, as.callable)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.callable) == 8, "layout: sizeof(((ChimiValue *)0)->as.callable)");
+_Static_assert(offsetof(ChimiValue, as.map) == 8, "layout: offsetof(ChimiValue, as.map)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.map) == 8, "layout: sizeof(((ChimiValue *)0)->as.map)");
+_Static_assert(offsetof(ChimiValue, as.json_number) == 8, "layout: offsetof(ChimiValue, as.json_number)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.json_number) == 8, "layout: sizeof(((ChimiValue *)0)->as.json_number)");
+_Static_assert(offsetof(ChimiValue, as.task) == 8, "layout: offsetof(ChimiValue, as.task)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.task) == 8, "layout: sizeof(((ChimiValue *)0)->as.task)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.task) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.task)");
+_Static_assert(offsetof(ChimiValue, as.text) == 8, "layout: offsetof(ChimiValue, as.text)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.text) == 16, "layout: sizeof(((ChimiValue *)0)->as.text)");
+_Static_assert(offsetof(ChimiValue, as.text.bytes) == 8, "layout: offsetof(ChimiValue, as.text.bytes)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.text.bytes) == 8, "layout: sizeof(((ChimiValue *)0)->as.text.bytes)");
+_Static_assert(offsetof(ChimiValue, as.text.length) == 16, "layout: offsetof(ChimiValue, as.text.length)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.text.length) == 8, "layout: sizeof(((ChimiValue *)0)->as.text.length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.text.length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.text.length)");
+_Static_assert(offsetof(ChimiValue, as.list.vector.root) == 8, "layout: offsetof(ChimiValue, as.list.vector.root)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.list.vector.root) == 8, "layout: sizeof(((ChimiValue *)0)->as.list.vector.root)");
+_Static_assert(offsetof(ChimiValue, as.list.vector.tail) == 16, "layout: offsetof(ChimiValue, as.list.vector.tail)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.list.vector.tail) == 8, "layout: sizeof(((ChimiValue *)0)->as.list.vector.tail)");
+_Static_assert(offsetof(ChimiValue, as.list.vector.length) == 24, "layout: offsetof(ChimiValue, as.list.vector.length)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.list.vector.length) == 4, "layout: sizeof(((ChimiValue *)0)->as.list.vector.length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.list.vector.length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.list.vector.length)");
+_Static_assert(offsetof(ChimiValue, as.list.start) == 32, "layout: offsetof(ChimiValue, as.list.start)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.list.start) == 4, "layout: sizeof(((ChimiValue *)0)->as.list.start)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.list.start) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.list.start)");
+_Static_assert(offsetof(ChimiValue, as.list.length) == 36, "layout: offsetof(ChimiValue, as.list.length)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.list.length) == 4, "layout: sizeof(((ChimiValue *)0)->as.list.length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.list.length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.list.length)");
+_Static_assert(offsetof(ChimiValue, as.record.fields) == 8, "layout: offsetof(ChimiValue, as.record.fields)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.record.fields) == 8, "layout: sizeof(((ChimiValue *)0)->as.record.fields)");
+_Static_assert(offsetof(ChimiValue, as.record.length) == 16, "layout: offsetof(ChimiValue, as.record.length)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.record.length) == 4, "layout: sizeof(((ChimiValue *)0)->as.record.length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.record.length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.record.length)");
+_Static_assert(offsetof(ChimiValue, as.constructed.constructor) == 8, "layout: offsetof(ChimiValue, as.constructed.constructor)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.constructed.constructor) == 4, "layout: sizeof(((ChimiValue *)0)->as.constructed.constructor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.constructed.constructor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.constructed.constructor)");
+_Static_assert(offsetof(ChimiValue, as.constructed.type_name) == 16, "layout: offsetof(ChimiValue, as.constructed.type_name)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.constructed.type_name) == 8, "layout: sizeof(((ChimiValue *)0)->as.constructed.type_name)");
+_Static_assert(offsetof(ChimiValue, as.constructed.variant_name) == 24, "layout: offsetof(ChimiValue, as.constructed.variant_name)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.constructed.variant_name) == 8, "layout: sizeof(((ChimiValue *)0)->as.constructed.variant_name)");
+_Static_assert(offsetof(ChimiValue, as.constructed.fields) == 32, "layout: offsetof(ChimiValue, as.constructed.fields)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.constructed.fields) == 8, "layout: sizeof(((ChimiValue *)0)->as.constructed.fields)");
+_Static_assert(offsetof(ChimiValue, as.constructed.length) == 40, "layout: offsetof(ChimiValue, as.constructed.length)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.constructed.length) == 4, "layout: sizeof(((ChimiValue *)0)->as.constructed.length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.constructed.length) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.constructed.length)");
+_Static_assert(offsetof(ChimiValue, as.range.start) == 8, "layout: offsetof(ChimiValue, as.range.start)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.range.start) == 8, "layout: sizeof(((ChimiValue *)0)->as.range.start)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.range.start) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.range.start)");
+_Static_assert(offsetof(ChimiValue, as.range.end) == 16, "layout: offsetof(ChimiValue, as.range.end)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.range.end) == 8, "layout: sizeof(((ChimiValue *)0)->as.range.end)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.range.end) == 1, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.range.end)");
+_Static_assert(offsetof(ChimiValue, as.capability.channel) == 8, "layout: offsetof(ChimiValue, as.capability.channel)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.capability.channel) == 8, "layout: sizeof(((ChimiValue *)0)->as.capability.channel)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.capability.channel) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.capability.channel)");
+_Static_assert(offsetof(ChimiValue, as.capability.owner) == 16, "layout: offsetof(ChimiValue, as.capability.owner)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.capability.owner) == 8, "layout: sizeof(((ChimiValue *)0)->as.capability.owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.capability.owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.capability.owner)");
+_Static_assert(offsetof(ChimiValue, as.capability.token) == 24, "layout: offsetof(ChimiValue, as.capability.token)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.capability.token) == 8, "layout: sizeof(((ChimiValue *)0)->as.capability.token)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.capability.token) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.capability.token)");
+_Static_assert(offsetof(ChimiValue, as.address.kind) == 8, "layout: offsetof(ChimiValue, as.address.kind)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.address.kind) == 4, "layout: sizeof(((ChimiValue *)0)->as.address.kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.address.kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.address.kind)");
+_Static_assert(offsetof(ChimiValue, as.address.target) == 16, "layout: offsetof(ChimiValue, as.address.target)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.address.target) == 8, "layout: sizeof(((ChimiValue *)0)->as.address.target)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.address.target) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.address.target)");
+_Static_assert(offsetof(ChimiValue, as.managed.supervisor) == 8, "layout: offsetof(ChimiValue, as.managed.supervisor)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.managed.supervisor) == 8, "layout: sizeof(((ChimiValue *)0)->as.managed.supervisor)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.managed.supervisor) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.managed.supervisor)");
+_Static_assert(offsetof(ChimiValue, as.managed.membership) == 16, "layout: offsetof(ChimiValue, as.managed.membership)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.managed.membership) == 8, "layout: sizeof(((ChimiValue *)0)->as.managed.membership)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.managed.membership) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.managed.membership)");
+_Static_assert(offsetof(ChimiValue, as.decimal) == 8, "layout: offsetof(ChimiValue, as.decimal)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.decimal) == 24, "layout: sizeof(((ChimiValue *)0)->as.decimal)");
+_Static_assert(offsetof(ChimiValue, as.handle.slot) == 8, "layout: offsetof(ChimiValue, as.handle.slot)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.handle.slot) == 4, "layout: sizeof(((ChimiValue *)0)->as.handle.slot)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.handle.slot) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.handle.slot)");
+_Static_assert(offsetof(ChimiValue, as.handle.generation) == 12, "layout: offsetof(ChimiValue, as.handle.generation)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.handle.generation) == 4, "layout: sizeof(((ChimiValue *)0)->as.handle.generation)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.handle.generation) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiValue *)0)->as.handle.generation)");
+_Static_assert(offsetof(ChimiValue, as.handle.name) == 16, "layout: offsetof(ChimiValue, as.handle.name)");
+_Static_assert(sizeof(((ChimiValue *)0)->as.handle.name) == 8, "layout: sizeof(((ChimiValue *)0)->as.handle.name)");
+_Static_assert(sizeof(AllocationHeader) == 40, "layout: sizeof(AllocationHeader)");
+_Static_assert(_Alignof(AllocationHeader) == 8, "layout: _Alignof(AllocationHeader)");
+_Static_assert(offsetof(AllocationHeader, next) == 0, "layout: offsetof(AllocationHeader, next)");
+_Static_assert(sizeof(((AllocationHeader *)0)->next) == 8, "layout: sizeof(((AllocationHeader *)0)->next)");
+_Static_assert(offsetof(AllocationHeader, area) == 8, "layout: offsetof(AllocationHeader, area)");
+_Static_assert(sizeof(((AllocationHeader *)0)->area) == 8, "layout: sizeof(((AllocationHeader *)0)->area)");
+_Static_assert(offsetof(AllocationHeader, bytes) == 16, "layout: offsetof(AllocationHeader, bytes)");
+_Static_assert(sizeof(((AllocationHeader *)0)->bytes) == 8, "layout: sizeof(((AllocationHeader *)0)->bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->bytes)");
+_Static_assert(offsetof(AllocationHeader, mark_epoch) == 24, "layout: offsetof(AllocationHeader, mark_epoch)");
+_Static_assert(sizeof(((AllocationHeader *)0)->mark_epoch) == 8, "layout: sizeof(((AllocationHeader *)0)->mark_epoch)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->mark_epoch) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->mark_epoch)");
+_Static_assert(offsetof(AllocationHeader, kind) == 32, "layout: offsetof(AllocationHeader, kind)");
+_Static_assert(sizeof(((AllocationHeader *)0)->kind) == 4, "layout: sizeof(((AllocationHeader *)0)->kind)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->kind) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->kind)");
+_Static_assert(offsetof(AllocationHeader, in_chunk) == 36, "layout: offsetof(AllocationHeader, in_chunk)");
+_Static_assert(sizeof(((AllocationHeader *)0)->in_chunk) == 1, "layout: sizeof(((AllocationHeader *)0)->in_chunk)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->in_chunk) == 3, "layout: CHIMI_LAYOUT_CLASS(((AllocationHeader *)0)->in_chunk)");
+_Static_assert(sizeof(YoungChunk) == 16, "layout: sizeof(YoungChunk)");
+_Static_assert(_Alignof(YoungChunk) == 16, "layout: _Alignof(YoungChunk)");
+_Static_assert(offsetof(YoungChunk, next) == 0, "layout: offsetof(YoungChunk, next)");
+_Static_assert(sizeof(((YoungChunk *)0)->next) == 8, "layout: sizeof(((YoungChunk *)0)->next)");
+_Static_assert(offsetof(YoungChunk, used) == 8, "layout: offsetof(YoungChunk, used)");
+_Static_assert(sizeof(((YoungChunk *)0)->used) == 8, "layout: sizeof(((YoungChunk *)0)->used)");
+_Static_assert(offsetof(YoungChunk, data) == 16, "layout: offsetof(YoungChunk, data)");
+_Static_assert(sizeof(AllocationArea) == 56, "layout: sizeof(AllocationArea)");
+_Static_assert(offsetof(AllocationArea, role) == 0, "layout: offsetof(AllocationArea, role)");
+_Static_assert(sizeof(((AllocationArea *)0)->role) == 4, "layout: sizeof(((AllocationArea *)0)->role)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationArea *)0)->role) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationArea *)0)->role)");
+_Static_assert(offsetof(AllocationArea, heap) == 8, "layout: offsetof(AllocationArea, heap)");
+_Static_assert(sizeof(((AllocationArea *)0)->heap) == 8, "layout: sizeof(((AllocationArea *)0)->heap)");
+_Static_assert(offsetof(AllocationArea, scope) == 16, "layout: offsetof(AllocationArea, scope)");
+_Static_assert(sizeof(((AllocationArea *)0)->scope) == 8, "layout: sizeof(((AllocationArea *)0)->scope)");
+_Static_assert(offsetof(AllocationArea, allocations) == 24, "layout: offsetof(AllocationArea, allocations)");
+_Static_assert(sizeof(((AllocationArea *)0)->allocations) == 8, "layout: sizeof(((AllocationArea *)0)->allocations)");
+_Static_assert(offsetof(AllocationArea, bytes) == 32, "layout: offsetof(AllocationArea, bytes)");
+_Static_assert(sizeof(((AllocationArea *)0)->bytes) == 8, "layout: sizeof(((AllocationArea *)0)->bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationArea *)0)->bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationArea *)0)->bytes)");
+_Static_assert(offsetof(AllocationArea, count) == 40, "layout: offsetof(AllocationArea, count)");
+_Static_assert(sizeof(((AllocationArea *)0)->count) == 8, "layout: sizeof(((AllocationArea *)0)->count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationArea *)0)->count) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationArea *)0)->count)");
+_Static_assert(offsetof(AllocationArea, next) == 48, "layout: offsetof(AllocationArea, next)");
+_Static_assert(sizeof(((AllocationArea *)0)->next) == 8, "layout: sizeof(((AllocationArea *)0)->next)");
+_Static_assert(sizeof(AllocationScope) == 344, "layout: sizeof(AllocationScope)");
+_Static_assert(offsetof(AllocationScope, parent) == 0, "layout: offsetof(AllocationScope, parent)");
+_Static_assert(sizeof(((AllocationScope *)0)->parent) == 8, "layout: sizeof(((AllocationScope *)0)->parent)");
+_Static_assert(offsetof(AllocationScope, heap) == 8, "layout: offsetof(AllocationScope, heap)");
+_Static_assert(sizeof(((AllocationScope *)0)->heap) == 8, "layout: sizeof(((AllocationScope *)0)->heap)");
+_Static_assert(offsetof(AllocationScope, young) == 16, "layout: offsetof(AllocationScope, young)");
+_Static_assert(sizeof(((AllocationScope *)0)->young) == 56, "layout: sizeof(((AllocationScope *)0)->young)");
+_Static_assert(offsetof(AllocationScope, adopted) == 72, "layout: offsetof(AllocationScope, adopted)");
+_Static_assert(sizeof(((AllocationScope *)0)->adopted) == 8, "layout: sizeof(((AllocationScope *)0)->adopted)");
+_Static_assert(offsetof(AllocationScope, survivors) == 80, "layout: offsetof(AllocationScope, survivors)");
+_Static_assert(sizeof(((AllocationScope *)0)->survivors) == 56, "layout: sizeof(((AllocationScope *)0)->survivors)");
+_Static_assert(offsetof(AllocationScope, full_baseline) == 136, "layout: offsetof(AllocationScope, full_baseline)");
+_Static_assert(sizeof(((AllocationScope *)0)->full_baseline) == 8, "layout: sizeof(((AllocationScope *)0)->full_baseline)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->full_baseline) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->full_baseline)");
+_Static_assert(offsetof(AllocationScope, has_baseline) == 144, "layout: offsetof(AllocationScope, has_baseline)");
+_Static_assert(sizeof(((AllocationScope *)0)->has_baseline) == 1, "layout: sizeof(((AllocationScope *)0)->has_baseline)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->has_baseline) == 3, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->has_baseline)");
+_Static_assert(offsetof(AllocationScope, first_chunk) == 152, "layout: offsetof(AllocationScope, first_chunk)");
+_Static_assert(sizeof(((AllocationScope *)0)->first_chunk) == 8, "layout: sizeof(((AllocationScope *)0)->first_chunk)");
+_Static_assert(offsetof(AllocationScope, last_chunk) == 160, "layout: offsetof(AllocationScope, last_chunk)");
+_Static_assert(sizeof(((AllocationScope *)0)->last_chunk) == 8, "layout: sizeof(((AllocationScope *)0)->last_chunk)");
+_Static_assert(offsetof(AllocationScope, bump) == 168, "layout: offsetof(AllocationScope, bump)");
+_Static_assert(sizeof(((AllocationScope *)0)->bump) == 8, "layout: sizeof(((AllocationScope *)0)->bump)");
+_Static_assert(offsetof(AllocationScope, bump_end) == 176, "layout: offsetof(AllocationScope, bump_end)");
+_Static_assert(sizeof(((AllocationScope *)0)->bump_end) == 8, "layout: sizeof(((AllocationScope *)0)->bump_end)");
+_Static_assert(offsetof(AllocationScope, pending_bytes) == 184, "layout: offsetof(AllocationScope, pending_bytes)");
+_Static_assert(sizeof(((AllocationScope *)0)->pending_bytes) == 8, "layout: sizeof(((AllocationScope *)0)->pending_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->pending_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->pending_bytes)");
+_Static_assert(offsetof(AllocationScope, pending_count) == 192, "layout: offsetof(AllocationScope, pending_count)");
+_Static_assert(sizeof(((AllocationScope *)0)->pending_count) == 8, "layout: sizeof(((AllocationScope *)0)->pending_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->pending_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->pending_count)");
+_Static_assert(offsetof(AllocationScope, links_young) == 200, "layout: offsetof(AllocationScope, links_young)");
+_Static_assert(sizeof(((AllocationScope *)0)->links_young) == 1, "layout: sizeof(((AllocationScope *)0)->links_young)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->links_young) == 3, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->links_young)");
+_Static_assert(offsetof(AllocationScope, live_bytes) == 208, "layout: offsetof(AllocationScope, live_bytes)");
+_Static_assert(sizeof(((AllocationScope *)0)->live_bytes) == 8, "layout: sizeof(((AllocationScope *)0)->live_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->live_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->live_bytes)");
+_Static_assert(offsetof(AllocationScope, peak_live_bytes) == 216, "layout: offsetof(AllocationScope, peak_live_bytes)");
+_Static_assert(sizeof(((AllocationScope *)0)->peak_live_bytes) == 8, "layout: sizeof(((AllocationScope *)0)->peak_live_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->peak_live_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->peak_live_bytes)");
+_Static_assert(offsetof(AllocationScope, total_allocated_bytes) == 224, "layout: offsetof(AllocationScope, total_allocated_bytes)");
+_Static_assert(sizeof(((AllocationScope *)0)->total_allocated_bytes) == 8, "layout: sizeof(((AllocationScope *)0)->total_allocated_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->total_allocated_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->total_allocated_bytes)");
+_Static_assert(offsetof(AllocationScope, allocated_bytes_by_kind) == 232, "layout: offsetof(AllocationScope, allocated_bytes_by_kind)");
+_Static_assert(sizeof(((AllocationScope *)0)->allocated_bytes_by_kind) == 80, "layout: sizeof(((AllocationScope *)0)->allocated_bytes_by_kind)");
+_Static_assert(offsetof(AllocationScope, collections) == 312, "layout: offsetof(AllocationScope, collections)");
+_Static_assert(sizeof(((AllocationScope *)0)->collections) == 8, "layout: sizeof(((AllocationScope *)0)->collections)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->collections) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->collections)");
+_Static_assert(offsetof(AllocationScope, full_collections) == 320, "layout: offsetof(AllocationScope, full_collections)");
+_Static_assert(sizeof(((AllocationScope *)0)->full_collections) == 8, "layout: sizeof(((AllocationScope *)0)->full_collections)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->full_collections) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->full_collections)");
+_Static_assert(offsetof(AllocationScope, scanned_allocations) == 328, "layout: offsetof(AllocationScope, scanned_allocations)");
+_Static_assert(sizeof(((AllocationScope *)0)->scanned_allocations) == 8, "layout: sizeof(((AllocationScope *)0)->scanned_allocations)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->scanned_allocations) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->scanned_allocations)");
+_Static_assert(offsetof(AllocationScope, promoted_bytes) == 336, "layout: offsetof(AllocationScope, promoted_bytes)");
+_Static_assert(sizeof(((AllocationScope *)0)->promoted_bytes) == 8, "layout: sizeof(((AllocationScope *)0)->promoted_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->promoted_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((AllocationScope *)0)->promoted_bytes)");
+_Static_assert(sizeof(RuntimeHeap) == 104, "layout: sizeof(RuntimeHeap)");
+_Static_assert(offsetof(RuntimeHeap, owner) == 0, "layout: offsetof(RuntimeHeap, owner)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->owner) == 8, "layout: sizeof(((RuntimeHeap *)0)->owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->owner)");
+_Static_assert(offsetof(RuntimeHeap, profiled_node_plus_one) == 8, "layout: offsetof(RuntimeHeap, profiled_node_plus_one)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->profiled_node_plus_one) == 4, "layout: sizeof(((RuntimeHeap *)0)->profiled_node_plus_one)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->profiled_node_plus_one) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->profiled_node_plus_one)");
+_Static_assert(offsetof(RuntimeHeap, live_bytes) == 16, "layout: offsetof(RuntimeHeap, live_bytes)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->live_bytes) == 8, "layout: sizeof(((RuntimeHeap *)0)->live_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->live_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->live_bytes)");
+_Static_assert(offsetof(RuntimeHeap, peak_live_bytes) == 24, "layout: offsetof(RuntimeHeap, peak_live_bytes)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->peak_live_bytes) == 8, "layout: sizeof(((RuntimeHeap *)0)->peak_live_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->peak_live_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeHeap *)0)->peak_live_bytes)");
+_Static_assert(offsetof(RuntimeHeap, innermost) == 32, "layout: offsetof(RuntimeHeap, innermost)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->innermost) == 8, "layout: sizeof(((RuntimeHeap *)0)->innermost)");
+_Static_assert(offsetof(RuntimeHeap, base) == 40, "layout: offsetof(RuntimeHeap, base)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->base) == 56, "layout: sizeof(((RuntimeHeap *)0)->base)");
+_Static_assert(offsetof(RuntimeHeap, adopted) == 96, "layout: offsetof(RuntimeHeap, adopted)");
+_Static_assert(sizeof(((RuntimeHeap *)0)->adopted) == 8, "layout: sizeof(((RuntimeHeap *)0)->adopted)");
+_Static_assert(sizeof(HeapTotals) == 64, "layout: sizeof(HeapTotals)");
+_Static_assert(offsetof(HeapTotals, live_allocations) == 0, "layout: offsetof(HeapTotals, live_allocations)");
+_Static_assert(sizeof(((HeapTotals *)0)->live_allocations) == 8, "layout: sizeof(((HeapTotals *)0)->live_allocations)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->live_allocations) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->live_allocations)");
+_Static_assert(offsetof(HeapTotals, footprint_bytes) == 8, "layout: offsetof(HeapTotals, footprint_bytes)");
+_Static_assert(sizeof(((HeapTotals *)0)->footprint_bytes) == 8, "layout: sizeof(((HeapTotals *)0)->footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->footprint_bytes)");
+_Static_assert(offsetof(HeapTotals, peak_footprint_bytes) == 16, "layout: offsetof(HeapTotals, peak_footprint_bytes)");
+_Static_assert(sizeof(((HeapTotals *)0)->peak_footprint_bytes) == 8, "layout: sizeof(((HeapTotals *)0)->peak_footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->peak_footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->peak_footprint_bytes)");
+_Static_assert(offsetof(HeapTotals, live_fragments) == 24, "layout: offsetof(HeapTotals, live_fragments)");
+_Static_assert(sizeof(((HeapTotals *)0)->live_fragments) == 8, "layout: sizeof(((HeapTotals *)0)->live_fragments)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->live_fragments) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->live_fragments)");
+_Static_assert(offsetof(HeapTotals, fragment_footprint_bytes) == 32, "layout: offsetof(HeapTotals, fragment_footprint_bytes)");
+_Static_assert(sizeof(((HeapTotals *)0)->fragment_footprint_bytes) == 8, "layout: sizeof(((HeapTotals *)0)->fragment_footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->fragment_footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->fragment_footprint_bytes)");
+_Static_assert(offsetof(HeapTotals, peak_fragment_footprint_bytes) == 40, "layout: offsetof(HeapTotals, peak_fragment_footprint_bytes)");
+_Static_assert(sizeof(((HeapTotals *)0)->peak_fragment_footprint_bytes) == 8, "layout: sizeof(((HeapTotals *)0)->peak_fragment_footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->peak_fragment_footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->peak_fragment_footprint_bytes)");
+_Static_assert(offsetof(HeapTotals, live_heaps) == 48, "layout: offsetof(HeapTotals, live_heaps)");
+_Static_assert(sizeof(((HeapTotals *)0)->live_heaps) == 8, "layout: sizeof(((HeapTotals *)0)->live_heaps)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->live_heaps) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->live_heaps)");
+_Static_assert(offsetof(HeapTotals, cached_bytes) == 56, "layout: offsetof(HeapTotals, cached_bytes)");
+_Static_assert(sizeof(((HeapTotals *)0)->cached_bytes) == 8, "layout: sizeof(((HeapTotals *)0)->cached_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->cached_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((HeapTotals *)0)->cached_bytes)");
+_Static_assert(sizeof(ScopeTotals) == 128, "layout: sizeof(ScopeTotals)");
+_Static_assert(offsetof(ScopeTotals, total_allocated_bytes) == 0, "layout: offsetof(ScopeTotals, total_allocated_bytes)");
+_Static_assert(sizeof(((ScopeTotals *)0)->total_allocated_bytes) == 8, "layout: sizeof(((ScopeTotals *)0)->total_allocated_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->total_allocated_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->total_allocated_bytes)");
+_Static_assert(offsetof(ScopeTotals, allocated_bytes_by_kind) == 8, "layout: offsetof(ScopeTotals, allocated_bytes_by_kind)");
+_Static_assert(sizeof(((ScopeTotals *)0)->allocated_bytes_by_kind) == 80, "layout: sizeof(((ScopeTotals *)0)->allocated_bytes_by_kind)");
+_Static_assert(offsetof(ScopeTotals, peak_live_bytes) == 88, "layout: offsetof(ScopeTotals, peak_live_bytes)");
+_Static_assert(sizeof(((ScopeTotals *)0)->peak_live_bytes) == 8, "layout: sizeof(((ScopeTotals *)0)->peak_live_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->peak_live_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->peak_live_bytes)");
+_Static_assert(offsetof(ScopeTotals, retained_bytes) == 96, "layout: offsetof(ScopeTotals, retained_bytes)");
+_Static_assert(sizeof(((ScopeTotals *)0)->retained_bytes) == 8, "layout: sizeof(((ScopeTotals *)0)->retained_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->retained_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->retained_bytes)");
+_Static_assert(offsetof(ScopeTotals, collections) == 104, "layout: offsetof(ScopeTotals, collections)");
+_Static_assert(sizeof(((ScopeTotals *)0)->collections) == 8, "layout: sizeof(((ScopeTotals *)0)->collections)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->collections) == 2, "layout: CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->collections)");
+_Static_assert(offsetof(ScopeTotals, full_collections) == 112, "layout: offsetof(ScopeTotals, full_collections)");
+_Static_assert(sizeof(((ScopeTotals *)0)->full_collections) == 8, "layout: sizeof(((ScopeTotals *)0)->full_collections)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->full_collections) == 2, "layout: CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->full_collections)");
+_Static_assert(offsetof(ScopeTotals, scanned_allocations) == 120, "layout: offsetof(ScopeTotals, scanned_allocations)");
+_Static_assert(sizeof(((ScopeTotals *)0)->scanned_allocations) == 8, "layout: sizeof(((ScopeTotals *)0)->scanned_allocations)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->scanned_allocations) == 2, "layout: CHIMI_LAYOUT_CLASS(((ScopeTotals *)0)->scanned_allocations)");
+_Static_assert(sizeof(FiberContext) == 16, "layout: sizeof(FiberContext)");
+_Static_assert(offsetof(FiberContext, heap) == 0, "layout: offsetof(FiberContext, heap)");
+_Static_assert(sizeof(((FiberContext *)0)->heap) == 8, "layout: sizeof(((FiberContext *)0)->heap)");
+_Static_assert(offsetof(FiberContext, target) == 8, "layout: offsetof(FiberContext, target)");
+_Static_assert(sizeof(((FiberContext *)0)->target) == 8, "layout: sizeof(((FiberContext *)0)->target)");
+_Static_assert(sizeof(SmallBlock) == 8, "layout: sizeof(SmallBlock)");
+_Static_assert(offsetof(SmallBlock, next) == 0, "layout: offsetof(SmallBlock, next)");
+_Static_assert(sizeof(((SmallBlock *)0)->next) == 8, "layout: sizeof(((SmallBlock *)0)->next)");
+_Static_assert(sizeof(SmallBlockCache) == 192, "layout: sizeof(SmallBlockCache)");
+_Static_assert(offsetof(SmallBlockCache, lists) == 0, "layout: offsetof(SmallBlockCache, lists)");
+_Static_assert(sizeof(((SmallBlockCache *)0)->lists) == 128, "layout: sizeof(((SmallBlockCache *)0)->lists)");
+_Static_assert(offsetof(SmallBlockCache, counts) == 128, "layout: offsetof(SmallBlockCache, counts)");
+_Static_assert(sizeof(((SmallBlockCache *)0)->counts) == 64, "layout: sizeof(((SmallBlockCache *)0)->counts)");
+_Static_assert(sizeof(PointerStack) == 24, "layout: sizeof(PointerStack)");
+_Static_assert(offsetof(PointerStack, items) == 0, "layout: offsetof(PointerStack, items)");
+_Static_assert(sizeof(((PointerStack *)0)->items) == 8, "layout: sizeof(((PointerStack *)0)->items)");
+_Static_assert(offsetof(PointerStack, length) == 8, "layout: offsetof(PointerStack, length)");
+_Static_assert(sizeof(((PointerStack *)0)->length) == 8, "layout: sizeof(((PointerStack *)0)->length)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((PointerStack *)0)->length) == 2, "layout: CHIMI_LAYOUT_CLASS(((PointerStack *)0)->length)");
+_Static_assert(offsetof(PointerStack, capacity) == 16, "layout: offsetof(PointerStack, capacity)");
+_Static_assert(sizeof(((PointerStack *)0)->capacity) == 8, "layout: sizeof(((PointerStack *)0)->capacity)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((PointerStack *)0)->capacity) == 2, "layout: CHIMI_LAYOUT_CLASS(((PointerStack *)0)->capacity)");
+_Static_assert(sizeof(Carrier) == 656, "layout: sizeof(Carrier)");
+_Static_assert(offsetof(Carrier, fiber) == 0, "layout: offsetof(Carrier, fiber)");
+_Static_assert(sizeof(((Carrier *)0)->fiber) == 16, "layout: sizeof(((Carrier *)0)->fiber)");
+_Static_assert(offsetof(Carrier, heap_totals) == 16, "layout: offsetof(Carrier, heap_totals)");
+_Static_assert(sizeof(((Carrier *)0)->heap_totals) == 64, "layout: sizeof(((Carrier *)0)->heap_totals)");
+_Static_assert(offsetof(Carrier, pending_footprint_bytes) == 80, "layout: offsetof(Carrier, pending_footprint_bytes)");
+_Static_assert(sizeof(((Carrier *)0)->pending_footprint_bytes) == 8, "layout: sizeof(((Carrier *)0)->pending_footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->pending_footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->pending_footprint_bytes)");
+_Static_assert(offsetof(Carrier, folded_footprint_bytes) == 88, "layout: offsetof(Carrier, folded_footprint_bytes)");
+_Static_assert(sizeof(((Carrier *)0)->folded_footprint_bytes) == 8, "layout: sizeof(((Carrier *)0)->folded_footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->folded_footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->folded_footprint_bytes)");
+_Static_assert(offsetof(Carrier, folded_fragment_footprint_bytes) == 96, "layout: offsetof(Carrier, folded_fragment_footprint_bytes)");
+_Static_assert(sizeof(((Carrier *)0)->folded_fragment_footprint_bytes) == 8, "layout: sizeof(((Carrier *)0)->folded_fragment_footprint_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->folded_fragment_footprint_bytes) == 1, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->folded_fragment_footprint_bytes)");
+_Static_assert(offsetof(Carrier, unscoped_allocated_bytes) == 104, "layout: offsetof(Carrier, unscoped_allocated_bytes)");
+_Static_assert(sizeof(((Carrier *)0)->unscoped_allocated_bytes) == 8, "layout: sizeof(((Carrier *)0)->unscoped_allocated_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->unscoped_allocated_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->unscoped_allocated_bytes)");
+_Static_assert(offsetof(Carrier, capture_transfer_probes) == 112, "layout: offsetof(Carrier, capture_transfer_probes)");
+_Static_assert(sizeof(((Carrier *)0)->capture_transfer_probes) == 8, "layout: sizeof(((Carrier *)0)->capture_transfer_probes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->capture_transfer_probes) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->capture_transfer_probes)");
+_Static_assert(offsetof(Carrier, process_heap_peak_value_bytes) == 120, "layout: offsetof(Carrier, process_heap_peak_value_bytes)");
+_Static_assert(sizeof(((Carrier *)0)->process_heap_peak_value_bytes) == 8, "layout: sizeof(((Carrier *)0)->process_heap_peak_value_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->process_heap_peak_value_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->process_heap_peak_value_bytes)");
+_Static_assert(offsetof(Carrier, copy_counting) == 128, "layout: offsetof(Carrier, copy_counting)");
+_Static_assert(sizeof(((Carrier *)0)->copy_counting) == 1, "layout: sizeof(((Carrier *)0)->copy_counting)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->copy_counting) == 3, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->copy_counting)");
+_Static_assert(offsetof(Carrier, copied_values) == 136, "layout: offsetof(Carrier, copied_values)");
+_Static_assert(sizeof(((Carrier *)0)->copied_values) == 8, "layout: sizeof(((Carrier *)0)->copied_values)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->copied_values) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->copied_values)");
+_Static_assert(offsetof(Carrier, copied_bytes) == 144, "layout: offsetof(Carrier, copied_bytes)");
+_Static_assert(sizeof(((Carrier *)0)->copied_bytes) == 8, "layout: sizeof(((Carrier *)0)->copied_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->copied_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->copied_bytes)");
+_Static_assert(offsetof(Carrier, fragment_copy_foreign_owner) == 152, "layout: offsetof(Carrier, fragment_copy_foreign_owner)");
+_Static_assert(sizeof(((Carrier *)0)->fragment_copy_foreign_owner) == 8, "layout: sizeof(((Carrier *)0)->fragment_copy_foreign_owner)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->fragment_copy_foreign_owner) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->fragment_copy_foreign_owner)");
+_Static_assert(offsetof(Carrier, small_blocks) == 160, "layout: offsetof(Carrier, small_blocks)");
+_Static_assert(sizeof(((Carrier *)0)->small_blocks) == 192, "layout: sizeof(((Carrier *)0)->small_blocks)");
+_Static_assert(offsetof(Carrier, young_chunk_cache) == 352, "layout: offsetof(Carrier, young_chunk_cache)");
+_Static_assert(sizeof(((Carrier *)0)->young_chunk_cache) == 8, "layout: sizeof(((Carrier *)0)->young_chunk_cache)");
+_Static_assert(offsetof(Carrier, young_chunk_cache_count) == 360, "layout: offsetof(Carrier, young_chunk_cache_count)");
+_Static_assert(sizeof(((Carrier *)0)->young_chunk_cache_count) == 4, "layout: sizeof(((Carrier *)0)->young_chunk_cache_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->young_chunk_cache_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->young_chunk_cache_count)");
+_Static_assert(offsetof(Carrier, collecting_scope) == 368, "layout: offsetof(Carrier, collecting_scope)");
+_Static_assert(sizeof(((Carrier *)0)->collecting_scope) == 8, "layout: sizeof(((Carrier *)0)->collecting_scope)");
+_Static_assert(offsetof(Carrier, collecting_full) == 376, "layout: offsetof(Carrier, collecting_full)");
+_Static_assert(sizeof(((Carrier *)0)->collecting_full) == 1, "layout: sizeof(((Carrier *)0)->collecting_full)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->collecting_full) == 3, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->collecting_full)");
+_Static_assert(offsetof(Carrier, collecting_foreign) == 377, "layout: offsetof(Carrier, collecting_foreign)");
+_Static_assert(sizeof(((Carrier *)0)->collecting_foreign) == 1, "layout: sizeof(((Carrier *)0)->collecting_foreign)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->collecting_foreign) == 3, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->collecting_foreign)");
+_Static_assert(offsetof(Carrier, collecting_epoch) == 384, "layout: offsetof(Carrier, collecting_epoch)");
+_Static_assert(sizeof(((Carrier *)0)->collecting_epoch) == 8, "layout: sizeof(((Carrier *)0)->collecting_epoch)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->collecting_epoch) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->collecting_epoch)");
+_Static_assert(offsetof(Carrier, next_epoch) == 392, "layout: offsetof(Carrier, next_epoch)");
+_Static_assert(sizeof(((Carrier *)0)->next_epoch) == 8, "layout: sizeof(((Carrier *)0)->next_epoch)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->next_epoch) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->next_epoch)");
+_Static_assert(offsetof(Carrier, end_epoch) == 400, "layout: offsetof(Carrier, end_epoch)");
+_Static_assert(sizeof(((Carrier *)0)->end_epoch) == 8, "layout: sizeof(((Carrier *)0)->end_epoch)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->end_epoch) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->end_epoch)");
+_Static_assert(offsetof(Carrier, next_span) == 408, "layout: offsetof(Carrier, next_span)");
+_Static_assert(sizeof(((Carrier *)0)->next_span) == 8, "layout: sizeof(((Carrier *)0)->next_span)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->next_span) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->next_span)");
+_Static_assert(offsetof(Carrier, end_span) == 416, "layout: offsetof(Carrier, end_span)");
+_Static_assert(sizeof(((Carrier *)0)->end_span) == 8, "layout: sizeof(((Carrier *)0)->end_span)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->end_span) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->end_span)");
+_Static_assert(offsetof(Carrier, mark_stack) == 424, "layout: offsetof(Carrier, mark_stack)");
+_Static_assert(sizeof(((Carrier *)0)->mark_stack) == 24, "layout: sizeof(((Carrier *)0)->mark_stack)");
+_Static_assert(offsetof(Carrier, copy_stack) == 448, "layout: offsetof(Carrier, copy_stack)");
+_Static_assert(sizeof(((Carrier *)0)->copy_stack) == 24, "layout: sizeof(((Carrier *)0)->copy_stack)");
+_Static_assert(offsetof(Carrier, copy_pending) == 472, "layout: offsetof(Carrier, copy_pending)");
+_Static_assert(sizeof(((Carrier *)0)->copy_pending) == 24, "layout: sizeof(((Carrier *)0)->copy_pending)");
+_Static_assert(offsetof(Carrier, fs_read_chunk) == 496, "layout: offsetof(Carrier, fs_read_chunk)");
+_Static_assert(sizeof(((Carrier *)0)->fs_read_chunk) == 8, "layout: sizeof(((Carrier *)0)->fs_read_chunk)");
+_Static_assert(offsetof(Carrier, scope_totals) == 504, "layout: offsetof(Carrier, scope_totals)");
+_Static_assert(sizeof(((Carrier *)0)->scope_totals) == 128, "layout: sizeof(((Carrier *)0)->scope_totals)");
+_Static_assert(offsetof(Carrier, host_stack_limit) == 632, "layout: offsetof(Carrier, host_stack_limit)");
+_Static_assert(sizeof(((Carrier *)0)->host_stack_limit) == 8, "layout: sizeof(((Carrier *)0)->host_stack_limit)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->host_stack_limit) == 2, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->host_stack_limit)");
+_Static_assert(offsetof(Carrier, bound) == 648, "layout: offsetof(Carrier, bound)");
+_Static_assert(sizeof(((Carrier *)0)->bound) == 1, "layout: sizeof(((Carrier *)0)->bound)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->bound) == 3, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->bound)");
+_Static_assert(offsetof(Carrier, console_lock_held) == 649, "layout: offsetof(Carrier, console_lock_held)");
+_Static_assert(sizeof(((Carrier *)0)->console_lock_held) == 1, "layout: sizeof(((Carrier *)0)->console_lock_held)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((Carrier *)0)->console_lock_held) == 3, "layout: CHIMI_LAYOUT_CLASS(((Carrier *)0)->console_lock_held)");
+_Static_assert(sizeof(ProfileRow) == 32, "layout: sizeof(ProfileRow)");
+_Static_assert(offsetof(ProfileRow, operation) == 0, "layout: offsetof(ProfileRow, operation)");
+_Static_assert(sizeof(((ProfileRow *)0)->operation) == 8, "layout: sizeof(((ProfileRow *)0)->operation)");
+_Static_assert(offsetof(ProfileRow, evaluations) == 8, "layout: offsetof(ProfileRow, evaluations)");
+_Static_assert(sizeof(((ProfileRow *)0)->evaluations) == 8, "layout: sizeof(((ProfileRow *)0)->evaluations)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ProfileRow *)0)->evaluations) == 2, "layout: CHIMI_LAYOUT_CLASS(((ProfileRow *)0)->evaluations)");
+_Static_assert(offsetof(ProfileRow, allocations) == 16, "layout: offsetof(ProfileRow, allocations)");
+_Static_assert(sizeof(((ProfileRow *)0)->allocations) == 8, "layout: sizeof(((ProfileRow *)0)->allocations)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ProfileRow *)0)->allocations) == 2, "layout: CHIMI_LAYOUT_CLASS(((ProfileRow *)0)->allocations)");
+_Static_assert(offsetof(ProfileRow, allocated_bytes) == 24, "layout: offsetof(ProfileRow, allocated_bytes)");
+_Static_assert(sizeof(((ProfileRow *)0)->allocated_bytes) == 8, "layout: sizeof(((ProfileRow *)0)->allocated_bytes)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((ProfileRow *)0)->allocated_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ProfileRow *)0)->allocated_bytes)");
+_Static_assert(sizeof(RuntimeFragment) == 80, "layout: sizeof(RuntimeFragment)");
+_Static_assert(offsetof(RuntimeFragment, area) == 0, "layout: offsetof(RuntimeFragment, area)");
+_Static_assert(sizeof(((RuntimeFragment *)0)->area) == 56, "layout: sizeof(((RuntimeFragment *)0)->area)");
+_Static_assert(offsetof(RuntimeFragment, root_count) == 56, "layout: offsetof(RuntimeFragment, root_count)");
+_Static_assert(sizeof(((RuntimeFragment *)0)->root_count) == 4, "layout: sizeof(((RuntimeFragment *)0)->root_count)");
+_Static_assert(CHIMI_LAYOUT_CLASS(((RuntimeFragment *)0)->root_count) == 2, "layout: CHIMI_LAYOUT_CLASS(((RuntimeFragment *)0)->root_count)");
+_Static_assert(offsetof(RuntimeFragment, roots) == 64, "layout: offsetof(RuntimeFragment, roots)");
+_Static_assert(sizeof(((RuntimeFragment *)0)->roots) == 16, "layout: sizeof(((RuntimeFragment *)0)->roots)");
+#undef CHIMI_LAYOUT_CLASS
+/* END generated layout asserts. */
+
+/* Heaps, fragments and freeing a whole area are Rust (heap/fragment.rs). */
+RuntimeHeap *chimi_heap_create_v1(Carrier *here);
+void chimi_heap_destroy_v1(Carrier *here, RuntimeHeap *heap);
+/* A new, empty heap with a fresh owner id. */
+static RuntimeHeap *heap_create(void) { return chimi_heap_create_v1(carrier); }
+
+/* Requires: no region of `heap` is open. Frees every allocation the heap owns,
+   adopted fragments included, without touching any other heap. */
+static void heap_destroy(RuntimeHeap *heap) { chimi_heap_destroy_v1(carrier, heap); }
+
+static void *reallocate_bytes(void *value, size_t old_bytes, size_t new_bytes) {
+  void *replacement = allocate(new_bytes, 1);
+  if (value) memcpy(replacement, value, old_bytes < new_bytes ? old_bytes : new_bytes);
+  return replacement;
+}
+
+/* The value cells are Rust (chimi-runtime heap/values.rs). */
+ChimiValue *chimi_value_new_v1(ValueKind kind);
+ChimiControl *chimi_control_new_v1(ControlKind kind, ChimiValue *value, const char *message, int64_t node);
+ChimiValue **chimi_value_slots_clone_v1(ChimiValue *const *source, uint32_t count);
+ChimiEnvironment *chimi_environment_clone_v1(const ChimiEnvironment *source, bool locals, bool requirements);
+ChimiValue *chimi_value_integer_v1(ValueKind kind, int64_t raw);
+ChimiValue *chimi_value_float_v1(double raw);
+ChimiValue *chimi_value_range_v1(int64_t start, int64_t end);
+ChimiValue *chimi_value_decimal_v1(ChimiDecimal decimal);
+ChimiValue *chimi_value_pointer_v1(ValueKind kind, void *raw);
+char *chimi_bytes_copy_v1(const char *bytes, size_t length);
+ChimiValue *chimi_value_text_v1(const char *bytes, size_t length);
+ChimiValue *chimi_value_json_number_v1(const char *raw);
+
+static ChimiValue *new_value(ValueKind kind) { return chimi_value_new_v1(kind); }
+static ChimiControl *new_control(ControlKind kind, ChimiValue *value, const char *message, int64_t node) {
+  return chimi_control_new_v1(kind, value, message, node);
+}
+static ChimiControl *success(ChimiValue *value) { return new_control(CONTROL_SUCCESS, value, NULL, -1); }
+static ChimiControl *defect(const char *message, int64_t node) { return new_control(CONTROL_DEFECT, NULL, message, node); }
+
+/* The host stack check for a program without tasks (process_end.rs). */
+void chimi_runtime_guard_host_stack_v1(void);
+#define guard_host_stack chimi_runtime_guard_host_stack_v1
+
+/* Gives the calling thread carrier `index`, then the main thread's stack
+   check (chimi-runtime carriers.rs); for the C fixtures that include this
+   file. */
+static void carrier_thread_enter(size_t index) { chimi_runtime_enter_carrier_thread_v1(NULL, (uint32_t)index); }
+
+
+/* Timestamps (time-and-outcomes.md, "Timestamp"): signed nanoseconds since
+   1970-01-01T00:00:00Z ignoring leap seconds, written in RFC 3339 UTC by the
+   proleptic Gregorian calendar. The text and parsing live in Rust (chimi-runtime
+   timestamp.rs), shared with the compiler's --clock-start check; each text form
+   fits in CHIMI_TIMESTAMP_TEXT bytes with its NUL. */
+#define CHIMI_TIMESTAMP_TEXT 33
+extern size_t chimi_timestamp_text_v1(int64_t nanoseconds, char *out);
+extern bool chimi_timestamp_parse_v1(const char *text, size_t length, int64_t *nanoseconds);
+/* Writes `nanoseconds` as `2026-11-10T09:30:00.25Z`. */
+static void timestamp_text(int64_t nanoseconds, char *out) { chimi_timestamp_text_v1(nanoseconds, out); }
+/* Parses an RFC 3339 date-time into Unix nanoseconds (timestamp.rs `parse`).
+   For the runtime fuzz harness (tests/fuzz/runtime-fuzz.c), which includes this file. */
+static bool parse_timestamp(const char *text, int64_t *out) {
+  return chimi_timestamp_parse_v1(text, strlen(text), out);
+}
+
+static ChimiValue **clone_value_slots(ChimiValue **source, uint32_t count) {
+  return chimi_value_slots_clone_v1(source, count);
+}
+static ChimiEnvironment *clone_environment(const ChimiEnvironment *source) {
+  return chimi_environment_clone_v1(source, true, true);
+}
+
+/* The list vector's builders are Rust (chimi-runtime heap/list.rs); the reads
+   below stay here, inline, for the C intrinsics that walk lists. */
+ListVector chimi_list_vector_from_values_v1(ChimiValue *const *values, uint32_t length);
+ChimiValue *chimi_list_value_v1(ListVector vector, uint32_t start, uint32_t length);
+ChimiValue *chimi_list_push_v1(const ChimiValue *list, ChimiValue *item);
+ChimiValue *chimi_list_slice_v1(Carrier *here, ChimiValue *list, uint32_t from, uint32_t to);
+
+/* Index of the first element stored in the tail rather than the trie. */
+static uint32_t vector_tail_offset(uint32_t length) {
+  return length == 0 ? 0 : ((length - 1) >> LIST_BITS) << LIST_BITS;
+}
+/* The leaf holding element `index`; the caller reads slot `index & LIST_MASK`. */
+static ListNode *vector_leaf(ListVector vector, uint32_t index) {
+  if (index >= vector_tail_offset(vector.length)) return vector.tail;
+  ListNode *node = vector.root;
+  for (uint32_t height = node->height; height > 0; --height)
+    node = node->slots[(index >> (height * LIST_BITS)) & LIST_MASK];
+  return node;
+}
+static ListVector vector_from_values(ChimiValue *const *values, uint32_t length) {
+  return chimi_list_vector_from_values_v1(values, length);
+}
+static ChimiValue *list_value(ListVector vector, uint32_t start, uint32_t length) {
+  return chimi_list_value_v1(vector, start, length);
+}
+static ChimiValue *list_from_values(ChimiValue *const *values, uint32_t length) {
+  return list_value(vector_from_values(values, length), 0, length);
+}
+static uint32_t list_length(const ChimiValue *list) { return list->as.list.length; }
+static ChimiValue *list_get(const ChimiValue *list, uint32_t index) {
+  if (index >= list->as.list.length) return NULL;
+  index += list->as.list.start;
+  return vector_leaf(list->as.list.vector, index)->slots[index & LIST_MASK];
+}
+/* A new list with `item` appended; `list` is unchanged. */
+static ChimiValue *list_push(const ChimiValue *list, ChimiValue *item) { return chimi_list_push_v1(list, item); }
+/* Window [from, to) of `list`, or NULL when the range is reversed or past the end;
+   a short window of a long vector compacts or copies (see slice in list.rs). */
+static ChimiValue *list_slice(ChimiValue *list, uint32_t from, uint32_t to) {
+  return chimi_list_slice_v1(carrier, list, from, to);
+}
+
+
+/* The collector is Rust (heap/collector.rs): a pass marks from the roots passed
+   by address, moves the marked young chunk allocations into survivor blocks and
+   rewrites the roots, frees what it did not reach, and on a full pass sweeps the
+   survivors too. These are what it calls back. */
+
+
+HeapStatus chimi_scope_collect_v1(Carrier *here, AllocationScope *scope, ChimiValue **value,
+                                  ChimiControl **control);
+HeapStatus chimi_scope_finish_v1(Carrier *here, AllocationScope *scope, ChimiValue **value,
+                                 ChimiControl **control);
+/* One pass of a chosen kind, and a fresh mark epoch: for the C test harnesses. */
+HeapStatus chimi_scope_sweep_v1(Carrier *here, AllocationScope *scope, ChimiValue **value,
+                                ChimiControl **control, bool full, bool ending);
+uint64_t chimi_take_mark_epoch_v1(Carrier *here);
+
+/* A pass boundary: a minor pass, or a full one once the survivors have doubled
+   since the last full pass (see full_baseline). Returns HEAP_FOREIGN_POINTER,
+   after collecting as usual, when a root reaches a value in another heap or in
+   a fragment. */
+static HeapStatus allocation_scope_collect(AllocationScope *scope, ChimiValue **value,
+                                           ChimiControl **control) {
+  return chimi_scope_collect_v1(carrier, scope, value, control);
+}
+
+/* Region exit: a full pass keeps what `value` and `control` reach, and the survivors
+   join the enclosing region's young generation, or the heap's base area. */
+static HeapStatus allocation_scope_end(AllocationScope *scope, ChimiValue **value,
+                                       ChimiControl **control) {
+  return chimi_scope_finish_v1(carrier, scope, value, control);
+}
+
+/* Fragments: copies for a transfer between owners, in Rust (heap/fragment.rs). A
+   copy keeps sharing, rebuilds each List window as a compact vector, shares static
+   constants, and reports HEAP_FOREIGN_POINTER instead of following a pointer out
+   of its source. */
+
+HeapStatus chimi_fragment_copy_v1(Carrier *here, void *const *roots, const AllocationKind *kinds, uint32_t count,
+                                  RuntimeFragment **out);
+void chimi_fragment_adopt_v1(Carrier *here, RuntimeFragment *fragment, void **roots);
+void chimi_fragment_copy_into_current_v1(Carrier *here, const RuntimeFragment *fragment, void **roots);
+RuntimeFragment *chimi_fragment_duplicate_v1(Carrier *here, const RuntimeFragment *source);
+void chimi_fragment_free_v1(Carrier *here, RuntimeFragment *fragment);
+
+/* Transfer boundary. Requires: the current heap owns every value under `roots`, or
+   they are static. Ensures: a detached fragment holding one copy of the graph.
+   Returns HEAP_FOREIGN_POINTER, and no fragment, if the graph leaves the heap. */
+static HeapStatus fragment_copy(void *const *roots, const AllocationKind *kinds, uint32_t count,
+                                RuntimeFragment **out) {
+  return chimi_fragment_copy_v1(carrier, roots, kinds, count, out);
+}
+
+/* Hands the fragment's allocations to the current heap's innermost region (or its
+   base area) in O(1), without copying, and writes its roots to `roots`. Consumes it. */
+static void fragment_adopt(RuntimeFragment *fragment, void **roots) { chimi_fragment_adopt_v1(carrier, fragment, roots); }
+
+/* Copies the fragment's graph into the current area, keeping sharing, and leaves the
+   fragment intact, so it can be copied again (Task.result). O(fragment). */
+static void fragment_copy_into_current(const RuntimeFragment *fragment, void **roots) {
+  chimi_fragment_copy_into_current_v1(carrier, fragment, roots);
+}
+
+/* A second detached copy of an unadopted fragment, for another broadcast or watch
+   subscription. O(fragment). */
+static RuntimeFragment *fragment_duplicate(const RuntimeFragment *source) {
+  return chimi_fragment_duplicate_v1(carrier, source);
+}
+
+/* Discards an unadopted fragment, for example a message handed back to its sender. */
+static void fragment_free(RuntimeFragment *fragment) { chimi_fragment_free_v1(carrier, fragment); }
+
+
+/* The telemetry events are Rust (chimi-runtime telemetry.rs), written under
+   its own lock, which is taken after the kernel's. */
+extern void chimi_trace_event_v1(ChimiRuntime *runtime, const char *event, uint32_t node_id, uint64_t span,
+                                 int64_t parent, const char *operation, const ChimiControl *outcome);
+extern void chimi_trace_dependency_v1(ChimiRuntime *runtime, uint32_t node_id, uint64_t span, uint64_t parent,
+                                      const ChimiCallable *callable);
+extern void chimi_trace_process_body_v1(ChimiRuntime *runtime, uint64_t span, uint64_t incarnation,
+                                        const ChimiControl *outcome);
+extern void chimi_trace_scheduler_event_v1(void *context, const ChimiSchedulerTraceEvent *event);
+#define emit_event chimi_trace_event_v1
+#define emit_process_body chimi_trace_process_body_v1
+
+/* The evaluator is Rust (chimi-runtime eval.rs): the core nodes, `invoke`
+   for the calls a program defines, and the span and profile frame of each
+   node, and it dispatches the intrinsics, host functions and C bindings
+   itself (intrinsics/dispatch.rs). */
+ChimiControl *chimi_runtime_invoke_v1(ChimiRuntime *runtime, ChimiCallable *callable, ChimiValue **arguments,
+                                      uint32_t argument_count, uint64_t span, uint32_t call_node,
+                                      ChimiEnvironment *call_environment);
+#define invoke chimi_runtime_invoke_v1
+ChimiControl *chimi_runtime_construct_value_v1(uint32_t symbol, ChimiValue *const *values);
+#define construct_value chimi_runtime_construct_value_v1
+ChimiValue *chimi_runtime_select_value_v1(const ChimiValue *value, const char *name);
+#define select_value chimi_runtime_select_value_v1
+const ChimiFunction *chimi_runtime_find_function_v1(uint32_t symbol);
+#define find_function chimi_runtime_find_function_v1
+void chimi_runtime_bind_requirement_v1(ChimiEnvironment *environment, const char *name, ChimiValue *value);
+uint64_t chimi_runtime_take_spans_v1(ChimiRuntime *runtime, uint64_t count);
+#define take_spans chimi_runtime_take_spans_v1
+uint64_t chimi_runtime_node_begin_v1(ChimiRuntime *runtime, uint32_t node, uint64_t parent,
+                                     const char *operation, uint32_t *outer);
+ChimiControl *chimi_runtime_node_finish_v1(ChimiRuntime *runtime, uint32_t node, uint64_t parent, uint64_t span,
+                                           const char *operation, uint32_t outer, ChimiControl *control);
+
+static ChimiValue *integer_value(int64_t raw) { return chimi_value_integer_v1(VALUE_INTEGER, raw); }
+static ChimiValue *range_value(int64_t start, int64_t end) { return chimi_value_range_v1(start, end); }
+/* Void, True and False are each one shared value in the static area, because values
+   never change after construction and conditions and effects produce them on almost
+   every pass. Static values are never collected, copied or freed. decode_constants
+   creates all three at startup, before any carrier runs. While carriers run on
+   threads, nothing appends to the static area: list_slice copies a constant's
+   window rather than compacting it there. The values and their table are Rust
+   (chimi-runtime intrinsics/standard.rs). */
+ChimiValue *chimi_runtime_shared_value_v1(uint32_t index);
+static ChimiValue *shared_value(uint32_t index) { return chimi_runtime_shared_value_v1(index); }
+static ChimiValue *void_value(void) { return shared_value(0); }
+/* `bytes` may be NULL when `length` is 0. */
+static ChimiValue *text_from_bytes(const char *bytes, size_t length) { return chimi_value_text_v1(bytes, length); }
+/* Text from a C string, which cannot hold U+0000: a path, a message, a number. */
+static ChimiValue *text_value(const char *raw) { return text_from_bytes(raw, strlen(raw)); }
+/* A Text literal or constant from the string table, which may hold U+0000. */
+static ChimiValue *boolean_value(bool raw) { return shared_value(raw ? 2 : 1); }
+static ChimiValue *float_value(double raw) { return chimi_value_float_v1(raw); }
+
+/* The numeric model. It mirrors compiler/chimi/src/numeric.rs value for value and
+   message for message, because both execution paths must report identical outcomes. */
+
+/* Canonical Float text (chimi_runtime::float, which the interpreter prints
+   with too): the shortest digits that parse back to the same value, positional
+   for decimal exponents -5..15 and scientific otherwise, always with a `.` or
+   an `e`. `output` holds at least 40 bytes. */
+extern size_t chimi_float_text_v1(double value, char *out);
+static void float_text(double value, char *output) { chimi_float_text_v1(value, output); }
+
+/* std/decimal: the interpreter's own model, chimi-runtime's decimal.rs, through
+   decimal_abi.rs. A sign, a magnitude of at most 38 digits, and a scale from 0
+   to 38; no operation rounds unless it takes a rounding mode, and none wraps or
+   saturates: a result outside the range makes the function return false. */
+typedef ChimiDecimal Decimal;
+/* decimal.rs TEXT_BYTES and a NUL. */
+#define DECIMAL_TEXT_BYTES 48
+ChimiDecimal chimi_decimal_negate_v1(ChimiDecimal value);
+bool chimi_decimal_add_v1(ChimiDecimal left, ChimiDecimal right, ChimiDecimal *out);
+bool chimi_decimal_subtract_v1(ChimiDecimal left, ChimiDecimal right, ChimiDecimal *out);
+bool chimi_decimal_multiply_v1(ChimiDecimal left, ChimiDecimal right, ChimiDecimal *out);
+int32_t chimi_decimal_compare_v1(ChimiDecimal left, ChimiDecimal right);
+size_t chimi_decimal_text_v1(ChimiDecimal value, bool normalized, char *out);
+
+static Decimal decimal_of(const ChimiValue *value) { return value->as.decimal; }
+static ChimiValue *decimal_value(Decimal decimal) { return chimi_value_decimal_v1(decimal); }
+/* `Decimal.to_text`: exactly `scale` fraction digits. `output` holds DECIMAL_TEXT_BYTES. */
+static void decimal_text(Decimal value, char *output) { chimi_decimal_text_v1(value, false, output); }
+/* The debug form: trailing fraction zeros removed, so equal values render the same. */
+static void decimal_normalized_text(Decimal value, char *output) { chimi_decimal_text_v1(value, true, output); }
+
+static ChimiValue *callable_value(ChimiCallable *raw) { return chimi_value_pointer_v1(VALUE_CALLABLE, raw); }
+static ChimiValue *map_value(MapNode *raw) { return chimi_value_pointer_v1(VALUE_MAP, raw); }
+static ChimiValue *set_value(MapNode *raw) { return chimi_value_pointer_v1(VALUE_SET, raw); }
+static ChimiValue *json_number_value(const char *raw) { return chimi_value_json_number_v1(raw); }
+
+
+/* Gives `child` the exclusive capabilities under `root`; false (with
+   `*cancelled` when this task was cancelled meanwhile) when one cannot move
+   (chimi-runtime intrinsics/capabilities.rs). */
+bool chimi_runtime_transfer_to_child_v1(ChimiValue *root, uint64_t child, bool *cancelled);
+
+/* The persistent Map tree, which Set shares, and structural order live in
+   runtime/chimi-runtime/src/heap/map.rs and compare.rs. */
+int32_t chimi_value_compare_v1(const ChimiValue *left, const ChimiValue *right);
+int32_t chimi_json_number_compare_v1(const char *left, const char *right);
+char *chimi_json_number_canonical_text_v1(const char *text, size_t *length);
+MapNode *chimi_map_put_v1(MapNode *node, ChimiValue *key, ChimiValue *value);
+MapNode *chimi_map_remove_v1(MapNode *node, const ChimiValue *key);
+ChimiValue *chimi_map_get_v1(const MapNode *node, const ChimiValue *key);
+int64_t chimi_map_size_v1(const MapNode *node);
+const MapNode **chimi_map_entries_v1(const MapNode *root, size_t *length);
+
+/* Structural order: -1, 0 or 1; both values have the same equatable type. */
+static int chimi_value_compare(const ChimiValue *left, const ChimiValue *right) {
+  return chimi_value_compare_v1(left, right);
+}
+/* The order of two JSON numbers by the exact decimal they denote. */
+static int json_number_compare(const char *left, const char *right) {
+  return chimi_json_number_compare_v1(left, right);
+}
+/* For the map fixture (tests/fixtures/native-map-runtime.c), which includes this file. */
+static MapNode *map_put_node(MapNode *node, ChimiValue *key, ChimiValue *value) {
+  return chimi_map_put_v1(node, key, value);
+}
+/* `node` without `key`; `node` itself when it has no such key. */
+static MapNode *map_remove_node(MapNode *node, const ChimiValue *key) { return chimi_map_remove_v1(node, key); }
+static int64_t map_size(const MapNode *node) { return chimi_map_size_v1(node); }
+static ChimiValue *map_get_node(MapNode *node, const ChimiValue *key) { return chimi_map_get_v1(node, key); }
+
+typedef struct { const MapNode **nodes; size_t length; } MapEntries;
+/* In key order, in a block the caller frees. */
+static MapEntries map_entries(const MapNode *root) {
+  MapEntries entries;
+  entries.nodes = chimi_map_entries_v1(root, &entries.length);
+  return entries;
+}
+
+typedef struct { char *data; size_t length; size_t capacity; } TextBuffer;
+static void buffer_reserve(TextBuffer *buffer, size_t extra) {
+  if (buffer->length + extra + 1 <= buffer->capacity) return;
+  size_t capacity = buffer->capacity ? buffer->capacity : 64;
+  while (capacity < buffer->length + extra + 1) capacity *= 2;
+  char *data = reallocate_bytes(buffer->data, buffer->capacity, capacity);
+  buffer->data = data; buffer->capacity = capacity;
+}
+static void buffer_bytes(TextBuffer *buffer, const char *value, size_t length) {
+  buffer_reserve(buffer, length); memcpy(buffer->data + buffer->length, value, length);
+  buffer->length += length; buffer->data[buffer->length] = '\0';
+}
+static void buffer_char(TextBuffer *buffer, char value) { buffer_bytes(buffer, &value, 1); }
+static void buffer_utf8(TextBuffer *buffer, uint32_t value) {
+  if (value <= 0x7f) buffer_char(buffer, (char)value);
+  else if (value <= 0x7ff) {
+    buffer_char(buffer, (char)(0xc0 | value >> 6)); buffer_char(buffer, (char)(0x80 | (value & 0x3f)));
+  } else if (value <= 0xffff) {
+    buffer_char(buffer, (char)(0xe0 | value >> 12)); buffer_char(buffer, (char)(0x80 | ((value >> 6) & 0x3f)));
+    buffer_char(buffer, (char)(0x80 | (value & 0x3f)));
+  } else {
+    buffer_char(buffer, (char)(0xf0 | value >> 18)); buffer_char(buffer, (char)(0x80 | ((value >> 12) & 0x3f)));
+    buffer_char(buffer, (char)(0x80 | ((value >> 6) & 0x3f))); buffer_char(buffer, (char)(0x80 | (value & 0x3f)));
+  }
+}
+
+static ChimiControl *intrinsic_shape_defect(uint32_t call_node);
+
+#define COUNT_OF(table) (sizeof (table) / sizeof (table)[0])
+
+/* std/bytes. A `Bytes` shares Text's representation (`as.text`) with its own kind,
+   so the collector, heap copies, and transfers treat its buffer like a Text's.
+   For the runtime fuzz harness (tests/fuzz/runtime-fuzz.c), which includes this file. */
+static ChimiValue *bytes_from(const char *raw, size_t length) {
+  ChimiValue *value = text_from_bytes(raw, length);
+  value->kind = VALUE_BYTES;
+  return value;
+}
+
+/* std/test. */
+
+/* Test.assert_equal, assert_not_equal, assert and fail, in intrinsics/assertions.rs. */
+ChimiControl *chimi_intrinsic_assertion_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                           uint32_t call_node);
+
+/* A std/test Recorder, Script or Mailbox, in intrinsics/test_log.rs: the logs live
+   there, outside every heap, behind their own lock, which is taken before the
+   handle counts' lock. */
+ChimiControl *chimi_intrinsic_test_log_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                          uint32_t call_node);
+
+static const char *const FOREIGN_POINTER_DEFECT =
+  "Chimi runtime heap invariant violated: a value points into another heap";
+
+/* Stream.process_utf8_lines and the `random` provider are Rust (chimi-runtime
+   intrinsics/input.rs and intrinsics/random_host.rs). runtime.c gives the
+   --random-seed seed. */
+extern void chimi_runtime_random_seed_v1(uint64_t seed);
+
+/* Console output (CHI-266) lives in Rust (chimi-runtime intrinsics/console_io.rs):
+   write_line, write_error and std/log write through it, and it keeps the
+   streams' queues, which it drains at exit (program_main.rs). The stress
+   fixtures that include this file point a stream at their own file. */
+extern void chimi_runtime_console_set_v1(size_t index, int fd, bool direct);
+
+/* C bindings (G20). A binding function (chimi_binding.h) sees a call, never
+   the runtime: values cross as ChimiBindingValue, which is ChimiValue, and its
+   one result as ChimiBindingResult, which is ChimiControl. Rust serves the
+   whole API: calls, handles, waits and cancellation checks
+   (intrinsics/binding_calls.rs) and values (intrinsics/binding_values.rs). */
+
+/* Tasks' and incarnations' fiber entries, their result words and the
+   scheduler's release hooks are Rust (intrinsics/task_entry.rs), as is the
+   root task's outcome; the run hands the scheduler the process kernel's from
+   the program's process kernel table. */
+ChimiFiberResult chimi_runtime_task_entry_v1(void *raw_context);
+ChimiFiberResult chimi_runtime_process_entry_v1(void *raw_context);
+void chimi_runtime_release_spec_context_v1(void *context, void *raw);
+void chimi_runtime_release_message_v1(void *context, uint64_t message);
+
+/* `std/duration`'s intrinsics are Rust (intrinsics/durations.rs); the text form is
+   chimi-runtime's duration.rs, which the debug renderer and messages here use too. */
+static ChimiValue *duration_value(int64_t nanoseconds) { return chimi_value_integer_v1(VALUE_DURATION, nanoseconds); }
+
+size_t chimi_duration_text_v1(int64_t nanoseconds, char *out);
+
+/* The canonical text form (chimi-runtime's duration.rs) into `text`, which holds
+   at least 32 bytes. */
+static void duration_text(int64_t duration, char *text) { chimi_duration_text_v1(duration, text); }
+
+static ChimiControl *intrinsic_shape_defect(uint32_t call_node);
+
+static ChimiControl *intrinsic_shape_defect(uint32_t call_node) {
+  return defect("verified standard function has invalid runtime arguments", call_node);
+}
+
+/* std/process and std/supervisor (docs/architecture/supervised-process-runtime.md,
+   "Mapping onto the native runtime"; the scheduler's process ABI in chimi_fiber.h).
+
+   Specs, members, policies, and restart limits are plain records with the field
+   names the interpreter uses, so module constants built at compile time and values
+   built here are the same. Supervisor.start and start_process marshal them into the
+   scheduler's C structs:
+   - each process spec gets a ProcessSpecContext: a detached fragment holding a copy
+     of its body (the callable, which carries the providers it captured), because a
+     supervisor has no heap. The scheduler owns the context from the request that
+     hands it over and frees it through release_spec_context; every incarnation runs
+     on its own copy (fragment_copy_into_current), in its own heap.
+   - a message crosses Process.send as a fragment copied in the sender's heap. An
+     accepted one belongs to the scheduler, which hands it to Process.receive (the
+     receiver adopts it) or frees it through release_message; a refused one stays
+     with the sender, which frees it and returns its own original value.
+
+   The data constructors are Rust (chimi-runtime intrinsics/processes.rs). The
+   operations that talk to the scheduler are the process kernel's
+   (intrinsics/process_kernel.rs), which only process programs link: only
+   their program data names it (CHIMI_PROCESS_KERNEL_TABLE, runtime.h;
+   pay-for-play, lab scenario MF06). */
+
+/* The process kernel's one entry, which a process program's table names. */
+ChimiControl *chimi_runtime_process_kernel_v1(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
+                                              uint32_t argument_count, uint64_t span, uint32_t call_node,
+                                              ChimiEnvironment *environment);
+
+static ChimiValue *process_address_value(uint32_t kind, uint64_t target) {
+  ChimiValue *value = new_value(VALUE_PROCESS_ADDRESS);
+  value->as.address.kind = kind;
+  value->as.address.target = target;
+  return value;
+}
+
+/* The native cores of std/map and std/set live in
+   runtime/chimi-runtime/src/intrinsics/collections.rs. */
+ChimiControl *chimi_intrinsic_map_v1(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
+                                     uint32_t argument_count, uint64_t span, uint32_t call_node,
+                                     ChimiEnvironment *environment);
+ChimiControl *chimi_intrinsic_set_v1(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
+                                     uint32_t argument_count, uint64_t span, uint32_t call_node,
+                                     ChimiEnvironment *environment);
+/* The native cores of std/json and std/decimal, in intrinsics/json.rs and
+   intrinsics/decimals.rs. */
+ChimiControl *chimi_intrinsic_json_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                      uint32_t call_node);
+ChimiControl *chimi_intrinsic_decimal_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                         uint32_t call_node);
+/* The native core of std/bytes and std/http's byte scan, in intrinsics/bytes.rs. */
+ChimiControl *chimi_intrinsic_bytes_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                       uint32_t call_node);
+/* The native core of std/duration, in intrinsics/durations.rs. */
+ChimiControl *chimi_intrinsic_duration_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                          uint32_t call_node);
+/* Debug.crash, Option.unwrap_or_fail, and the native cores of std/text and
+   std/list, in intrinsics/core.rs. */
+ChimiControl *chimi_intrinsic_core_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                      uint32_t call_node);
+/* The host cores of std/env and std/fs, and the open-file table, are Rust
+   (chimi-runtime intrinsics/host.rs). A read or write that would block parks
+   here until dispatch moves. */
+extern ChimiControl *chimi_intrinsic_scalar_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
+                                               uint32_t call_node);
+extern ChimiControl *chimi_intrinsic_host_v1(ChimiRuntime *runtime, bool cancel, uint32_t intrinsic,
+                                             ChimiValue **arguments, uint32_t argument_count, uint32_t call_node);
+
+/* Module constants are decoded into the static area before the entry runs, by
+   Rust (chimi-runtime constants.rs), which also holds the decoded table; the
+   program's start calls it, and so does the carrier stress fixture. */
+void chimi_runtime_decode_constants_v1(void);
+static void decode_constants(void) { chimi_runtime_decode_constants_v1(); }
+
+/* The scheduler's process-defect report, in scheduler_reports.rs. */
+void chimi_runtime_record_process_defect_v1(void *context, const ChimiProcessTermination *termination);
+
+
+#endif

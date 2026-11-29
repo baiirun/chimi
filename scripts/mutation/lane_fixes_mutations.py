@@ -54,9 +54,6 @@ MUTATIONS = [
     cli("the spread fixture still overflows", "src/typing.rs", [(
         "        if self.inference_variable_occurs(variable, type_id) {",
         "        if false {")], "invalid_programs_stop_at_the_owning_stage"),
-    nul("literals stop at U+0000", [(
-        "static ChimiValue *string_text(uint32_t id) { return text_from_bytes(CHIMI_STRINGS[id], CHIMI_STRING_LENGTHS[id]); }",
-        "static ChimiValue *string_text(uint32_t id) { return text_value(CHIMI_STRINGS[id]); }")]),
     nul("text patterns compare as C strings", [(
         "                text.length == expected.len()\n"
         "                    && core::slice::from_raw_parts(text.bytes.cast::<u8>(), text.length) == expected",

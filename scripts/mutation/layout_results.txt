@@ -8,3 +8,6 @@ KILLED       the mirror's control node is unsigned [runtime_layout] (51s)
 KILLED       the mirror's chunk flag is a byte [runtime_layout] (52s)
 KILLED       the mirror swaps two map node links [runtime_layout] (53s)
 # result: every mutant killed
+# CHI-305 step 6 PR 5: retargeted to runtime_harness.h
+KILLED       a value kind appended in C [runtime_layout] (1s)
+KILLED       a field added in an allocation header's padding [runtime_layout] (0s)

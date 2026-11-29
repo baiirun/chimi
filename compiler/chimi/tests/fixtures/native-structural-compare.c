@@ -2,7 +2,7 @@
    runtime source so chimi_value_compare is reachable, and supplies an empty
    program so the runtime links without generated program data.
    Exits nonzero on the first failure and prints "ok" otherwise. */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 const char *CHIMI_COMPUTATION = "structural-compare-test";
 const uint32_t CHIMI_REQUIRES_SCHEDULER = 0;

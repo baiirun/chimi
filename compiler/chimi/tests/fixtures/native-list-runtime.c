@@ -2,7 +2,7 @@
    runtime source so the static list primitives are reachable, and supplies an
    empty program so the runtime links without generated program data.
    Prints one measurement line per size and exits nonzero on the first failure. */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 const char *CHIMI_COMPUTATION = "list-runtime-test";
 const uint32_t CHIMI_REQUIRES_SCHEDULER = 0;

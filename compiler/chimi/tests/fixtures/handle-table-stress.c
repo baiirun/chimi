@@ -11,7 +11,7 @@
    compiler supports it, which sees that lock's calls into the C library.
 
    usage: handle-table-stress     prints "ok" */
-#include "runtime.c"
+#include "runtime_harness.h"
 
 const char *CHIMI_COMPUTATION = "heap-test";
 const uint32_t CHIMI_REQUIRES_SCHEDULER = 0;
