@@ -45,6 +45,7 @@ MUTATIONS = [
       "            delivered: entry.state == ScopeState::Delivered,",
       "            delivered: false,"),
     # Removed as unreachable from a program: "a bare park is not withdrawable".
-    # Compiled programs always park on a request; only the fiber crate's own
-    # tests park bare (chimi_fiber_park with no request).
+    # Compiled programs always park on a request (chimi-runtime only calls
+    # chimi_fiber_request); only the fiber crate's own tests and the
+    # hand-written process-lab kernel_faults.c park bare.
 ]

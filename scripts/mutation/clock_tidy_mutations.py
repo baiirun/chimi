@@ -46,5 +46,7 @@ MUTATIONS = [
       "        "),
     # Removed as unreachable: "Task.deadline is not native-only". The
     # interpreter has no Instant value, so no program can pass Task.deadline
-    # its deadline there; every way to get one is itself native-only.
+    # its deadline there; every way to get one is itself native-only. On the
+    # native side the mutant also drops Task.deadline from requires_scheduler,
+    # but a program that makes an Instant already needs the scheduler.
 ]
