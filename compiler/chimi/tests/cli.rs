@@ -4328,9 +4328,9 @@ fn build_native(scratch: &Path, name: &str, source_text: &str) -> PathBuf {
 // Pay-for-play linking, lab MF06: only a program that uses tasks links
 // libchimi_fiber.a. `chimi_fiber_create` is defined only in that archive; runtime.c
 // has weak fallbacks for the two entry points it calls, not for this one. Only a
-// process program links the process kernel, whose Rust half
-// (`chimi_runtime_process_kernel_v1`) only the kernel variant of runtime.c calls,
-// so the linker drops it from every other program.
+// process program links the process kernel (`chimi_runtime_process_kernel_v1`)
+// and the incarnation entry it alone names: only a process program's data names
+// the kernel, so the linker drops both from every other program.
 #[test]
 fn native_only_a_task_program_links_the_fiber_runtime() {
     let scratch = scratch_directory("native-pay-for-play-linking");
@@ -4372,7 +4372,7 @@ fn native_only_a_task_program_links_the_fiber_runtime() {
         let archived = !report.contains("\"fiber_runtime_archive\":null");
         assert_eq!(archived, defined, "{name}: {report}");
         let kernel = defines(&listing, "chimi_runtime_process_kernel_v1");
-        assert_eq!(kernel, defines(&listing, "chimi_rt_process_entry"), "{name}");
+        assert_eq!(kernel, defines(&listing, "chimi_runtime_process_entry_v1"), "{name}");
         (defined, kernel)
     };
     assert_eq!(

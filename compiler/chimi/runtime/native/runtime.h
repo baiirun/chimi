@@ -5,7 +5,7 @@
 
 #include "chimi_binding.h"
 
-#define CHIMI_RUNTIME_ABI_VERSION 60
+#define CHIMI_RUNTIME_ABI_VERSION 61
 
 typedef struct ChimiRuntime ChimiRuntime;
 typedef struct ChimiEnvironment ChimiEnvironment;
@@ -556,6 +556,17 @@ extern const char *CHIMI_COMPUTATION;
 /* The `"modules"` attribute text of `computation_started`, or empty. */
 extern const char *CHIMI_TRACE_MODULES;
 extern const uint32_t CHIMI_REQUIRES_SCHEDULER;
+/* The process kernel and its scheduler hooks (chimi-runtime
+   intrinsics/process_kernel.rs). A process program's data names them, so
+   only a process program links the kernel (pay-for-play, lab scenario MF06);
+   every other program's table is null. Only their addresses are taken. */
+typedef struct {
+  const void *operation;
+  const void *release_message;
+  const void *release_spec_context;
+  const void *process_defect_report;
+} ChimiProcessKernelTable;
+extern const ChimiProcessKernelTable CHIMI_PROCESS_KERNEL_TABLE;
 extern const char *CHIMI_STRINGS[];
 /* The byte length of each string, which a Text string may need: it can hold U+0000. */
 extern const uint32_t CHIMI_STRING_LENGTHS[];

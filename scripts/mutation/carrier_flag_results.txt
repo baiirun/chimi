@@ -42,3 +42,7 @@ KILLED       the carriers are never created [carriers] (98s)
 BASELINE ok  [carriers] (110s)
 KILLED       carrier threads are not bound [carriers] (89s)
 KILLED       a carrier thread binds carrier 0 [carriers] (100s)
+
+# Rerun after the process kernel moved to program data and the C runtime became one archive (CHI-305 step 6, fourth PR):
+BASELINE ok  [carriers] (126s)
+KILLED       carrier threads are not bound [carriers] (97s)

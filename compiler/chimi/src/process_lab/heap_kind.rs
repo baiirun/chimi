@@ -33,8 +33,8 @@ pub(super) fn check(scenario: &Scenario, options: &Options) -> Result<Option<Str
 
 /// A symbol only the scheduler archive `libchimi_fiber.a` defines.
 const FIBER_SYMBOL: &str = "chimi_fiber_abi_version";
-/// The entry of every incarnation, which only the process-kernel runtime defines.
-const PROCESS_KERNEL_SYMBOL: &str = "chimi_rt_process_entry";
+/// The process kernel's entry, which only a process program's data names.
+const PROCESS_KERNEL_SYMBOL: &str = "chimi_runtime_process_kernel_v1";
 
 /// MF06: a program without concurrency links neither the scheduler nor the
 /// process kernel, a tasks-only program links the scheduler alone, and a

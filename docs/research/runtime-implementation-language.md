@@ -372,6 +372,9 @@ Each step is one or more PRs. The size and speed gates hold for every step.
    thread to its carrier and the carrier simulation's moves are Rust
    (`carriers.rs`). C keeps only the carrier thread-local itself and the
    two calls that read and set it.
+   Fourth PR: one C runtime archive. A program's data names the process
+   kernel (`CHIMI_PROCESS_KERNEL_TABLE`) only in a process program, in
+   place of a second runtime build with `-DCHIMI_PROCESS_KERNEL=1`.
 
 Gates for every step: the stripped size of a program without concurrency
 (345 KB today) grows by at most 50 KB over the step-1 baseline; `loop-bind`,

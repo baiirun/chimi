@@ -22,6 +22,7 @@ TELEMETRY = "../../runtime/chimi-runtime/src/telemetry.rs"
 RUNTIME = "runtime/native/runtime.c"
 TASK_ENTRY = "../../runtime/chimi-runtime/src/intrinsics/task_entry.rs"
 NATIVE = "src/backend/native.rs"
+PROGRAM_DATA = "src/backend/program_data.rs"
 TYPING = "src/typing.rs"
 # The fragment copy and adoption are Rust since CHI-305 step 5 phase 3.
 FRAGMENT = "../../runtime/chimi-runtime/src/heap/fragment.rs"
@@ -133,10 +134,10 @@ MUTATIONS = [
         ["wrote telemetry under --trace=off", "trace_events_constructed is not 0"], [(
             TRACE_MODE, "        trace_mode: if settings.silent { 1 } else if settings.full_trace { 2 } else { 1 },")]),
     # MF06: only process programs link the process kernel.
-    lab("every program links the process kernel", NATIVE, "MF06",
-        ["defines `chimi_rt_process_entry`"], [(
-            "    let process_kernel = requires_process_runtime(&program.core);",
-            "    let process_kernel = true;")]),
+    lab("every program links the process kernel", PROGRAM_DATA, "MF06",
+        ["defines `chimi_runtime_process_kernel_v1`"], [(
+            "    output.push_str(&process_kernel_table(requires_process_runtime(core)));",
+            "    output.push_str(&process_kernel_table(true));")]),
     # The lab's U5 runners.
     lab("defect outcomes compared as whole lines", FIXTURE, "IP01",
         [OUTCOME], [(

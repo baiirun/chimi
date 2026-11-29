@@ -47,11 +47,6 @@
 #define CHIMI_FIBER_STACK_BYTES (1024u * 1024u)
 #endif
 
-/* Process programs build this runtime with CHIMI_PROCESS_KERNEL=1 (see invoke_process). */
-#ifndef CHIMI_PROCESS_KERNEL
-#define CHIMI_PROCESS_KERNEL 0
-#endif
-
 // Ordinary binaries keep the native runtime but intentionally omit the fiber
 // archive. Concurrency builds force-load the archive, whose strong definition
 // replaces this unreachable fallback. A white-box harness that includes this
@@ -71,6 +66,9 @@ __attribute__((weak)) ChimiFiberCommand chimi_fiber_request(
 /* Program data from a build defines the trace's module list; C fixtures that
    write their own program data need not. */
 __attribute__((weak)) const char *CHIMI_TRACE_MODULES = "";
+/* Likewise its process kernel table, which names the kernel only in a
+   process program (runtime.h). */
+__attribute__((weak)) const ChimiProcessKernelTable CHIMI_PROCESS_KERNEL_TABLE = {0};
 
 typedef enum { VALUE_VOID, VALUE_INTEGER, VALUE_FLOAT, VALUE_TEXT, VALUE_BOOLEAN, VALUE_LIST, VALUE_RECORD,
                VALUE_CONSTRUCTED, VALUE_CALLABLE, VALUE_MAP, VALUE_JSON_NUMBER, VALUE_TASK,
@@ -944,15 +942,9 @@ struct ChimiBindingCall {
 };
 
 /* What the run takes from this file (chimi-runtime run.rs): the fiber stack
-   size, which is larger under AddressSanitizer, the hook that binds a carrier
-   thread, and the process kernel's scheduler hooks, null in a program without
-   processes so that it does not link them. */
+   size, which is larger under AddressSanitizer. */
 typedef struct {
   size_t stack_bytes;
-  ChimiCarrierEnter carrier_enter;
-  ChimiMessageRelease release_message;
-  ChimiSpecContextRelease release_spec_context;
-  ChimiProcessDefectReport process_defect_report;
 } ChimiProgramHooks;
 
 /* The heap and value structs above are mirrored in Rust (chimi-runtime
@@ -1628,18 +1620,19 @@ _Static_assert(offsetof(ChimiSchedulerConfig, carrier_context) == 216, "layout: 
 _Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_context)");
 _Static_assert(CHIMI_SCHEDULER_CLOCK_REAL == 0, "layout: CHIMI_SCHEDULER_CLOCK_REAL");
 _Static_assert(CHIMI_SCHEDULER_CLOCK_VIRTUAL == 1, "layout: CHIMI_SCHEDULER_CLOCK_VIRTUAL");
-_Static_assert(sizeof(ChimiProgramHooks) == 40, "layout: sizeof(ChimiProgramHooks)");
+_Static_assert(sizeof(ChimiProgramHooks) == 8, "layout: sizeof(ChimiProgramHooks)");
 _Static_assert(offsetof(ChimiProgramHooks, stack_bytes) == 0, "layout: offsetof(ChimiProgramHooks, stack_bytes)");
 _Static_assert(sizeof(((ChimiProgramHooks *)0)->stack_bytes) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->stack_bytes)");
 _Static_assert(CHIMI_LAYOUT_CLASS(((ChimiProgramHooks *)0)->stack_bytes) == 2, "layout: CHIMI_LAYOUT_CLASS(((ChimiProgramHooks *)0)->stack_bytes)");
-_Static_assert(offsetof(ChimiProgramHooks, carrier_enter) == 8, "layout: offsetof(ChimiProgramHooks, carrier_enter)");
-_Static_assert(sizeof(((ChimiProgramHooks *)0)->carrier_enter) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->carrier_enter)");
-_Static_assert(offsetof(ChimiProgramHooks, release_message) == 16, "layout: offsetof(ChimiProgramHooks, release_message)");
-_Static_assert(sizeof(((ChimiProgramHooks *)0)->release_message) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->release_message)");
-_Static_assert(offsetof(ChimiProgramHooks, release_spec_context) == 24, "layout: offsetof(ChimiProgramHooks, release_spec_context)");
-_Static_assert(sizeof(((ChimiProgramHooks *)0)->release_spec_context) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->release_spec_context)");
-_Static_assert(offsetof(ChimiProgramHooks, process_defect_report) == 32, "layout: offsetof(ChimiProgramHooks, process_defect_report)");
-_Static_assert(sizeof(((ChimiProgramHooks *)0)->process_defect_report) == 8, "layout: sizeof(((ChimiProgramHooks *)0)->process_defect_report)");
+_Static_assert(sizeof(ChimiProcessKernelTable) == 32, "layout: sizeof(ChimiProcessKernelTable)");
+_Static_assert(offsetof(ChimiProcessKernelTable, operation) == 0, "layout: offsetof(ChimiProcessKernelTable, operation)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->operation) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->operation)");
+_Static_assert(offsetof(ChimiProcessKernelTable, release_message) == 8, "layout: offsetof(ChimiProcessKernelTable, release_message)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->release_message) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->release_message)");
+_Static_assert(offsetof(ChimiProcessKernelTable, release_spec_context) == 16, "layout: offsetof(ChimiProcessKernelTable, release_spec_context)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->release_spec_context) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->release_spec_context)");
+_Static_assert(offsetof(ChimiProcessKernelTable, process_defect_report) == 24, "layout: offsetof(ChimiProcessKernelTable, process_defect_report)");
+_Static_assert(sizeof(((ChimiProcessKernelTable *)0)->process_defect_report) == 8, "layout: sizeof(((ChimiProcessKernelTable *)0)->process_defect_report)");
 _Static_assert(sizeof(ChimiSchedulerOutcome) == 32, "layout: sizeof(ChimiSchedulerOutcome)");
 _Static_assert(offsetof(ChimiSchedulerOutcome, state) == 0, "layout: offsetof(ChimiSchedulerOutcome, state)");
 _Static_assert(sizeof(((ChimiSchedulerOutcome *)0)->state) == 4, "layout: sizeof(((ChimiSchedulerOutcome *)0)->state)");
@@ -2932,8 +2925,8 @@ extern void chimi_trace_scheduler_event_v1(void *context, const ChimiSchedulerTr
 
 /* The evaluator is Rust (chimi-runtime eval.rs): the core nodes, `invoke`
    for the calls a program defines, and the span and profile frame of each
-   node. It calls back into chimi_runtime_invoke_native_v1 below for the
-   intrinsics, host functions and C bindings. */
+   node, and it dispatches the intrinsics, host functions and C bindings
+   itself (intrinsics/dispatch.rs). */
 ChimiControl *chimi_runtime_invoke_v1(ChimiRuntime *runtime, ChimiCallable *callable, ChimiValue **arguments,
                                       uint32_t argument_count, uint64_t span, uint32_t call_node,
                                       ChimiEnvironment *call_environment);
@@ -3102,11 +3095,6 @@ ChimiControl *chimi_intrinsic_assertion_v1(uint32_t intrinsic, ChimiValue **argu
 ChimiControl *chimi_intrinsic_test_log_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
                                           uint32_t call_node);
 
-static ChimiControl *invoke_intrinsic(ChimiRuntime *runtime, uint32_t intrinsic,
-                                      ChimiValue **arguments, uint32_t argument_count,
-                                      uint64_t span, uint32_t call_node,
-                                      ChimiEnvironment *environment);
-
 static const char *const FOREIGN_POINTER_DEFECT =
   "Chimi runtime heap invariant violated: a value points into another heap";
 
@@ -3127,23 +3115,10 @@ extern void chimi_runtime_console_set_v1(size_t index, int fd, bool direct);
    whole API: calls, handles, waits and cancellation checks
    (intrinsics/binding_calls.rs) and values (intrinsics/binding_values.rs). */
 
-/* The calls the evaluator hands back to C: the process kernel's intrinsics. */
-ChimiControl *chimi_runtime_invoke_native_v1(ChimiRuntime *runtime, ChimiCallable *callable,
-                                             ChimiValue **arguments, uint32_t argument_count, uint64_t span,
-                                             uint32_t call_node, ChimiEnvironment *call_environment);
-ChimiControl *chimi_runtime_invoke_native_v1(ChimiRuntime *runtime, ChimiCallable *callable,
-                                             ChimiValue **arguments, uint32_t argument_count, uint64_t span,
-                                             uint32_t call_node, ChimiEnvironment *call_environment) {
-  if (callable->kind == CALL_INTRINSIC)
-    return invoke_intrinsic(runtime, callable->intrinsic, arguments, argument_count,
-                            span, call_node, call_environment);
-  return defect("unknown host function", call_node);
-}
-
 /* Tasks' and incarnations' fiber entries, their result words and the
    scheduler's release hooks are Rust (intrinsics/task_entry.rs), as is the
-   root task's outcome; the run hands the scheduler all but the process
-   kernel's (program_hooks below). */
+   root task's outcome; the run hands the scheduler the process kernel's from
+   the program's process kernel table. */
 ChimiFiberResult chimi_runtime_task_entry_v1(void *raw_context);
 ChimiFiberResult chimi_runtime_process_entry_v1(void *raw_context);
 void chimi_runtime_release_spec_context_v1(void *context, void *raw);
@@ -3183,58 +3158,21 @@ static ChimiControl *intrinsic_shape_defect(uint32_t call_node) {
      with the sender, which frees it and returns its own original value.
 
    The data constructors are Rust (chimi-runtime intrinsics/processes.rs). The
-   operations that talk to the scheduler need the process kernel, which only process programs link: their
-   runtime is built with CHIMI_PROCESS_KERNEL (pay-for-play, lab scenario MF06). */
+   operations that talk to the scheduler are the process kernel's
+   (intrinsics/process_kernel.rs), which only process programs link: only
+   their program data names it (CHIMI_PROCESS_KERNEL_TABLE, runtime.h;
+   pay-for-play, lab scenario MF06). */
+
+/* The process kernel's one entry, which a process program's table names. */
+ChimiControl *chimi_runtime_process_kernel_v1(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
+                                              uint32_t argument_count, uint64_t span, uint32_t call_node,
+                                              ChimiEnvironment *environment);
 
 static ChimiValue *process_address_value(uint32_t kind, uint64_t target) {
   ChimiValue *value = new_value(VALUE_PROCESS_ADDRESS);
   value->as.address.kind = kind;
   value->as.address.target = target;
   return value;
-}
-
-#if CHIMI_PROCESS_KERNEL
-
-/* The entry of every incarnation; its body is Rust (intrinsics/task_entry.rs).
-   The name is external so a built executable shows that it links the process
-   kernel (MF06), and only this variant defines it. */
-ChimiFiberResult chimi_rt_process_entry(void *raw_context) {
-  return chimi_runtime_process_entry_v1(raw_context);
-}
-
-/* The process kernel is Rust (chimi-runtime intrinsics/process_kernel.rs and
-   process_starts.rs): sends, receives, monitors, mailbox counts, and the
-   supervisor's starts, address, removals, stop and wait. Only this runtime
-   variant calls it, so programs without processes do not link it (MF06), and
-   only this variant defines the incarnation entry it is given. */
-ChimiControl *chimi_runtime_process_kernel_v1(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
-                                              uint32_t argument_count, uint64_t span, uint32_t call_node,
-                                              ChimiEnvironment *environment, ChimiFiberEntry process_entry);
-
-static ChimiControl *invoke_process_kernel(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
-                                           uint32_t argument_count, uint64_t span, uint32_t call_node,
-                                           ChimiEnvironment *environment) {
-  return chimi_runtime_process_kernel_v1(runtime, intrinsic, arguments, argument_count, span, call_node,
-                                         environment, chimi_rt_process_entry);
-}
-
-#endif
-
-static ChimiControl *invoke_process(ChimiRuntime *runtime, uint32_t intrinsic, ChimiValue **arguments,
-                                    uint32_t argument_count, uint64_t span, uint32_t call_node,
-                                    ChimiEnvironment *environment) {
-#if CHIMI_PROCESS_KERNEL
-  return invoke_process_kernel(runtime, intrinsic, arguments, argument_count, span, call_node, environment);
-#else
-  (void)runtime;
-  (void)intrinsic;
-  (void)arguments;
-  (void)argument_count;
-  (void)span;
-  (void)environment;
-  /* The compiler links the process runtime into every program that reaches one. */
-  return defect("this runtime was built without the supervised process runtime", call_node);
-#endif
 }
 
 /* The native cores of std/map and std/set live in
@@ -3261,16 +3199,6 @@ ChimiControl *chimi_intrinsic_duration_v1(uint32_t intrinsic, ChimiValue **argum
    std/list, in intrinsics/core.rs. */
 ChimiControl *chimi_intrinsic_core_v1(uint32_t intrinsic, ChimiValue **arguments, uint32_t argument_count,
                                       uint32_t call_node);
-/* std/wait is Rust (chimi-runtime intrinsics/waits.rs). A committed inbox event
-   takes its message with Process.receive, which is still here. */
-ChimiControl *chimi_runtime_process_receive_v1(ChimiRuntime *runtime, ChimiValue *inbox, uint64_t span,
-                                               uint32_t call_node, ChimiEnvironment *environment);
-ChimiControl *chimi_runtime_process_receive_v1(ChimiRuntime *runtime, ChimiValue *inbox, uint64_t span,
-                                               uint32_t call_node, ChimiEnvironment *environment) {
-  ChimiValue *arguments[] = {inbox};
-  return invoke_process(runtime, CHIMI_INTRINSIC_PROCESS_RECEIVE, arguments, 1, span, call_node, environment);
-}
-
 /* The host cores of std/env and std/fs, and the open-file table, are Rust
    (chimi-runtime intrinsics/host.rs). A read or write that would block parks
    here until dispatch moves. */
@@ -3278,17 +3206,6 @@ extern ChimiControl *chimi_intrinsic_scalar_v1(uint32_t intrinsic, ChimiValue **
                                                uint32_t call_node);
 extern ChimiControl *chimi_intrinsic_host_v1(ChimiRuntime *runtime, bool cancel, uint32_t intrinsic,
                                              ChimiValue **arguments, uint32_t argument_count, uint32_t call_node);
-
-/* The intrinsics runtime.c still serves; the evaluator calls the Rust families
-   directly (chimi-runtime intrinsics/dispatch.rs). */
-static ChimiControl *invoke_intrinsic(ChimiRuntime *runtime, uint32_t intrinsic,
-                                      ChimiValue **arguments, uint32_t argument_count,
-                                      uint64_t span, uint32_t call_node,
-                                      ChimiEnvironment *environment) {
-  if (intrinsic >= CHIMI_INTRINSIC_PROCESS_SPEC && intrinsic <= CHIMI_INTRINSIC_SUPERVISOR_WAIT)
-    return invoke_process(runtime, intrinsic, arguments, argument_count, span, call_node, environment);
-  return defect("unknown standard intrinsic", call_node);
-}
 
 /* Module constants are decoded into the static area before the entry runs, by
    Rust (chimi-runtime constants.rs), which also holds the decoded table; the
@@ -3303,21 +3220,14 @@ void chimi_runtime_record_process_defect_v1(void *context, const ChimiProcessTer
    carriers, the report files, the entry function, the stop signals and the
    run (program_main.rs). */
 int32_t chimi_runtime_main_v1(ChimiNodeFn entry, int32_t argc, const char **argv, bool simulation,
-                              bool process_kernel, const ChimiProgramHooks *hooks, FILE *out, FILE *err);
+                              const ChimiProgramHooks *hooks, FILE *out, FILE *err);
 
 static const ChimiProgramHooks program_hooks = {
   /* Every task and incarnation gets a guarded stack. Pages are touched on
      use, so a parked fiber's resident cost follows its deepest call. */
   .stack_bytes = CHIMI_FIBER_STACK_BYTES,
-  .carrier_enter = chimi_runtime_enter_carrier_thread_v1,
-#if CHIMI_PROCESS_KERNEL
-  .release_message = chimi_runtime_release_message_v1,
-  .release_spec_context = chimi_runtime_release_spec_context_v1,
-  .process_defect_report = chimi_runtime_record_process_defect_v1,
-#endif
 };
 
 int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
-  return chimi_runtime_main_v1(entry, argc, argv, CARRIER_SIMULATION, CHIMI_PROCESS_KERNEL, &program_hooks, stdout,
-                               stderr);
+  return chimi_runtime_main_v1(entry, argc, argv, CARRIER_SIMULATION, &program_hooks, stdout, stderr);
 }

@@ -35,11 +35,11 @@ const SHARED: &[&str] = &[
     "chimi_runtime_carrier_tls_offset",
 ];
 
-fn writable_symbols(process_kernel: bool) -> BTreeSet<String> {
+fn writable_symbols() -> BTreeSet<String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let native = manifest.join("runtime/native");
     let object = std::env::temp_dir().join(format!(
-        "chimi-runtime-state-{}-{process_kernel}.o",
+        "chimi-runtime-state-{}.o",
         std::process::id()
     ));
     let mut compile = Command::new("cc");
@@ -52,9 +52,6 @@ fn writable_symbols(process_kernel: bool) -> BTreeSet<String> {
     compile
         .arg("-I")
         .arg(manifest.join("../../runtime/chimi-fiber/include"));
-    if process_kernel {
-        compile.arg("-DCHIMI_PROCESS_KERNEL=1");
-    }
     let output = compile
         .arg(native.join("runtime.c"))
         .arg("-o")
@@ -98,24 +95,22 @@ fn allowed(symbol: &str) -> bool {
 
 #[test]
 fn runtime_globals_are_the_carrier_or_listed_shared_state() {
-    for process_kernel in [false, true] {
-        let symbols = writable_symbols(process_kernel);
-        // An nm format this test cannot read would otherwise pass vacuously.
-        let expected = "carrier_this_thread";
-        assert!(
-            symbols.iter().any(|symbol| symbol.trim_start_matches('_') == expected),
-            "{expected} missing from {symbols:?}"
-        );
-        let unlisted: Vec<String> = symbols
-            .into_iter()
-            .filter(|symbol| !allowed(symbol))
-            .collect();
-        assert!(
-            unlisted.is_empty(),
-            "runtime.c defines writable statics that are neither in Carrier nor listed \
-             as shared (process kernel {process_kernel}): {unlisted:?}"
-        );
-    }
+    let symbols = writable_symbols();
+    // An nm format this test cannot read would otherwise pass vacuously.
+    let expected = "carrier_this_thread";
+    assert!(
+        symbols.iter().any(|symbol| symbol.trim_start_matches('_') == expected),
+        "{expected} missing from {symbols:?}"
+    );
+    let unlisted: Vec<String> = symbols
+        .into_iter()
+        .filter(|symbol| !allowed(symbol))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "runtime.c defines writable statics that are neither in Carrier nor listed \
+         as shared: {unlisted:?}"
+    );
 }
 
 /// Builds `tests/fixtures/{fixture}.c` with ThreadSanitizer, runs it, and

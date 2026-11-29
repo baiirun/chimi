@@ -524,6 +524,7 @@ pub(super) fn render_program_data(core: &CoreProgram, bytecode: bool) -> String 
         u32::from(requires_scheduler(core))
     )
     .unwrap();
+    output.push_str(&process_kernel_table(requires_process_runtime(core)));
 
     render_array(
         &mut output,
@@ -766,8 +767,35 @@ pub(super) fn render_program_data(core: &CoreProgram, bytecode: bool) -> String 
     output
 }
 
+/// `CHIMI_PROCESS_KERNEL_TABLE`: in a process program, the process kernel's
+/// entry and its scheduler hooks, which only this table names, so only a
+/// process program links them (pay-for-play, lab scenario MF06); null in
+/// every other program. Only the addresses are taken, so each is declared
+/// as a plain function.
+fn process_kernel_table(process_kernel: bool) -> String {
+    const ENTRIES: [(&str, &str); 4] = [
+        ("operation", "chimi_runtime_process_kernel_v1"),
+        ("release_message", "chimi_runtime_release_message_v1"),
+        ("release_spec_context", "chimi_runtime_release_spec_context_v1"),
+        ("process_defect_report", "chimi_runtime_record_process_defect_v1"),
+    ];
+    if !process_kernel {
+        return "const ChimiProcessKernelTable CHIMI_PROCESS_KERNEL_TABLE = {0};\n".to_owned();
+    }
+    let mut output = String::new();
+    for (_, function) in ENTRIES {
+        writeln!(output, "void {function}(void);").unwrap();
+    }
+    output.push_str("const ChimiProcessKernelTable CHIMI_PROCESS_KERNEL_TABLE = {\n");
+    for (field, function) in ENTRIES {
+        writeln!(output, "  .{field} = (const void *){function},").unwrap();
+    }
+    output.push_str("};\n");
+    output
+}
+
 /// Whether any reachable node calls into `std/process` or `std/supervisor`, or
-/// names a `process name`: such a program links the process-kernel runtime.
+/// names a `process name`: such a program links the process kernel.
 /// `Clock.sleep` runs on the scheduler alone.
 pub(super) fn requires_process_runtime(core: &CoreProgram) -> bool {
     core.nodes.iter().any(|node| {

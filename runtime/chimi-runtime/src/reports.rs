@@ -163,9 +163,9 @@ pub unsafe extern "C" fn chimi_runtime_write_profile_v1(path: *const c_char) -> 
 
 /// Writes the memory report to `path`, a new file: one JSON object summing
 /// every carrier's allocation counts, with the largest of each peak, or the
-/// folded process-wide peaks with several carrier threads. Only the process
-/// kernel variant (`process_kernel`) has process heaps and memberships to
-/// report. Returns whether writing failed; without a path there is nothing
+/// folded process-wide peaks with several carrier threads. Only a program
+/// that links the process kernel (`process_kernel`) has process heaps and
+/// memberships to report. Returns whether writing failed; without a path there is nothing
 /// to write.
 ///
 /// # Safety
