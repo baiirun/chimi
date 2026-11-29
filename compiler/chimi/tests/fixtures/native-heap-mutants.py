@@ -71,9 +71,9 @@ MUTANTS = [
     ("send-shares-the-original", "a message crosses as a copy",
      "      for (;;) {\n        ChimiSchedulerRequest request = {\n          .kind = CHIMI_REQUEST_CHANNEL_SEND,",
      "      message->roots[0] = arguments[1];\n      for (;;) {\n        ChimiSchedulerRequest request = {\n          .kind = CHIMI_REQUEST_CHANNEL_SEND,", E2E),
-    ("no-heap-switch-on-resume", "the current heap follows the resumed fiber",
-     "  ChimiFiberCommand command = carrier_request(request);\n  carrier->fiber = fiber;",
-     "  ChimiFiberCommand command = carrier_request(request);\n  (void)fiber;", E2E),
+    # no-heap-switch-on-resume went with the scheduler request to Rust
+    # (CHI-305 step 6): scripts/mutation/carrier_state_mutations.py "a resumed
+    # fiber keeps the heap another fiber left current".
     ("no-reclamation-under-scheduler", "loops reclaim under the scheduler",
      "      if (allocation_scope_collect(&passes, state, NULL) != HEAP_OK) {",
      "      if (!CHIMI_REQUIRES_SCHEDULER && allocation_scope_collect(&passes, state, NULL) != HEAP_OK) {", E2E),

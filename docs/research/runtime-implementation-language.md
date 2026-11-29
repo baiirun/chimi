@@ -368,6 +368,10 @@ Each step is one or more PRs. The size and speed gates hold for every step.
    `chimi-runtime-standalone`. `chimi_fiber_request` stays a weak C
    definition, since white-box harnesses answer requests themselves and
    stable Rust cannot make a definition weak.
+   Third PR: the scheduler request (`scheduler.rs`, `serve`), binding a
+   thread to its carrier and the carrier simulation's moves are Rust
+   (`carriers.rs`). C keeps only the carrier thread-local itself and the
+   two calls that read and set it.
 
 Gates for every step: the stripped size of a program without concurrency
 (345 KB today) grows by at most 50 KB over the step-1 baseline; `loop-bind`,

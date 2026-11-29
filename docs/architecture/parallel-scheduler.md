@@ -88,7 +88,7 @@ function-local static, so new state gets an owner when it is added.
 
 - **Fiber context** (`FiberContext`, the `fiber` field of the carrier): the
   heap the running fiber allocates in and its allocation target. It follows
-  the fiber, so `scheduler_request` saves the whole struct before a park and
+  the fiber, so the scheduler request (chimi-runtime `scheduler.rs`, `serve`) saves the whole struct before a park and
   restores it on resume.
 - **Carrier** (`Carrier`, reached through `carrier`): what one thread mutates
   while it runs fibers. That is the collector's and the copier's scratch
@@ -106,7 +106,8 @@ function-local static, so new state gets an owner when it is added.
   Rust's since CHI-305 step 5 phase 8 (`chimi-runtime` `carriers.rs`,
   `chimi_runtime_carrier_first`), so `runtime_state.rs`'s audit of
   `runtime.c`'s globals no longer lists them. `carrier` is each thread's
-  initial-exec thread-local pointer, set by `carrier_thread_enter`.
+  initial-exec thread-local pointer (the one thread-local `runtime.c` keeps),
+  set by `chimi_runtime_carrier_bind_v1` in chimi-runtime `carriers.rs`.
 - **Shared** (file-scope globals): state every carrier sees.
   - Heaps and constants: `main_heap`, `static_area`, `next_heap_owner` (an
     atomic counter). The shared Void, False and True and the decoded
@@ -164,7 +165,7 @@ Rules for the steps that run more than one carrier:
   since glibc's `__errno_location` is declared `const`: read it before
   anything that can park, never after one from an address taken before.
 - No code keeps a pointer into the carrier across a scheduler request.
-  `scheduler_request` reads the carrier again after it resumes and writes the
+  The scheduler request (`scheduler.rs`, `serve`) reads the carrier again after it resumes and writes the
   saved fiber context into whichever carrier that is.
 - Leaf code that never parks (the allocator, the collector, the copier) may
   read `carrier` once per call.

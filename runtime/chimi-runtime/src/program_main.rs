@@ -1,14 +1,13 @@
 //! The program's start, from the C `main` to the run (CHI-305 step 5,
 //! phase 8): the execution id, the runner's settings, the carriers, the
 //! report files, the entry function and the stop signals, in that order.
-//! runtime.c's `chimi_rt_main` binds the main thread to carrier 0 (the
-//! carrier thread-local is C), then calls [`chimi_runtime_main_v1`].
+//! runtime.c's `chimi_rt_main` calls [`chimi_runtime_main_v1`].
 
 use core::ffi::c_char;
 use core::mem::{size_of, zeroed};
 use core::ptr;
 
-use crate::carriers::chimi_runtime_carriers_create_v1;
+use crate::carriers::{chimi_runtime_carrier_bind_v1, chimi_runtime_carrier_first, chimi_runtime_carriers_create_v1};
 use crate::constants::chimi_runtime_decode_constants_v1;
 use crate::heap::allocator::start_profile;
 use crate::heap::layout::{Function, ProfileRow, ProgramHooks, Runtime, RunnerOptions};
@@ -82,9 +81,8 @@ fn execution_id(output: &mut [u8; EXECUTION_ID_BYTES]) -> *const c_char {
 /// status before anything runs.
 ///
 /// # Safety
-/// Called once, from `chimi_rt_main` on the main thread, bound to carrier
-/// 0, before anything else of the runtime's runs, except that the carrier
-/// `simulation` has already made its second carrier. `argv` holds `argc` C
+/// Called once, from `chimi_rt_main` on the main thread, before anything
+/// else of the runtime's runs. `argv` holds `argc` C
 /// strings, `stdout` and `stderr` are the C streams, and `hooks` is as
 /// [`chimi_runtime_run_program_v1`] asks.
 #[unsafe(no_mangle)]
@@ -102,6 +100,12 @@ pub unsafe extern "C" fn chimi_runtime_main_v1(
     // SAFETY: the caller's contract; `runtime` and `id` outlive the run,
     // which ends before this returns, and the process exits after it.
     unsafe {
+        chimi_runtime_carrier_bind_v1(&raw mut chimi_runtime_carrier_first);
+        // The simulation's second carrier exists from the start; otherwise
+        // the carriers are sized once the runner's arguments are read.
+        if simulation {
+            chimi_runtime_carriers_create_v1(2, true);
+        }
         // A fatal runtime error exits from wherever it is; queued console
         // lines still go out. A second stop signal
         // (chimi_runtime_end_by_signal_v1) skips this and drops them.

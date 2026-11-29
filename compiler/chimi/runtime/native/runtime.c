@@ -385,7 +385,7 @@ typedef struct {
    address. So across allocation_scope_collect or allocation_scope_end, a C frame may
    keep a pointer to a value of that region's current pass only through those roots;
    everything older never moves. The runtime switches the current heap around every scheduler request
-   (scheduler_request), because a fiber resumes only by returning from one. */
+   (chimi-runtime scheduler.rs, serve), because a fiber resumes only by returning from one. */
 typedef struct AllocationHeader AllocationHeader;
 typedef struct AllocationArea AllocationArea;
 typedef struct AllocationScope AllocationScope;
@@ -598,7 +598,7 @@ static void pointer_stack_push(PointerStack *stack, void *pointer);
 /* The state of the fiber that is running: the heap it allocates in and, when set, the
    area allocate() uses instead of that heap's innermost one (static constants,
    fragment copies, and list_slice's in-place compaction). It belongs to the fiber,
-   not to the thread, so scheduler_request saves it before a park and restores it on
+   not to the thread, so the scheduler request (scheduler.rs) saves it before a park and restores it on
    resume. */
 typedef struct {
   RuntimeHeap *heap;
@@ -724,45 +724,31 @@ void chimi_runtime_carriers_create_v1(size_t count, bool simulation);
    once N carriers run. It finds a pointer into a carrier kept across a park and
    a field filed as carrier state that must follow the fiber. Since an
    allocation is often freed on the other carrier, it also exercises the
-   counters' signed deltas. carriers_create makes the second carrier whatever
-   count it is given, and runs before anything allocates: the Rust allocator
-   reads the carrier through the thread-local below unless the mode says
-   simulation. */
+   counters' signed deltas. The move is Rust's (chimi-runtime carriers.rs,
+   migrate); the program start makes the second carrier before anything
+   allocates. */
 #define CARRIER_SIMULATION true
-/* Never set here, since the simulation's `carrier` is a plain pointer and the
-   Rust allocator asks for it instead (heap/allocator.rs, current_carrier), but
-   it names this on Linux; see the threaded build's. */
-intptr_t chimi_runtime_carrier_tls_offset;
-static Carrier *carrier = &carrier_first;
-
-static void carrier_bind(Carrier *chosen) {
-  chosen->thread = pthread_self();
-  chosen->bound = true;
-  carrier = chosen;
-}
-
-/* Continues on the carrier other than `parked`. */
-static void carrier_migrate(Carrier *parked) {
-  Carrier *from = carrier;
-  Carrier *to = carrier_at(parked == &carrier_first);
-  if (to != from) {
-    /* Both simulated carriers run on one thread, so they share its stack. */
-    to->host_stack_limit = from->host_stack_limit;
-    to->thread = from->thread;
-    to->bound = from->bound;
-  }
-  carrier = to;
-}
 #else
-/* The carrier the calling thread runs. A parked fiber may resume on another
-   thread (parallel-scheduler.md, step 4 PR 4b), and a compiler may keep a
-   thread-local's address, or the thread pointer it comes from, from before a
-   call that parks. So `carrier` reads the thread pointer afresh at every use:
-   on Linux with one volatile instruction plus the variable's offset from it,
-   which is the same on every thread for an initial-exec variable; elsewhere
-   through a call the compiler cannot merge or move. Leaf code that never
-   parks reads it once (`Carrier *const here = carrier;`), since a read now
-   costs more than a plain load. */
+#define CARRIER_SIMULATION false
+#endif
+
+/* The carrier the calling thread runs: the one thread-local of the runtime.
+   It stays C because stable Rust has no `#[thread_local]` without `std`, and
+   the allocator reads it on every allocation, so it must be a plain
+   initial-exec variable, not a call (docs/decisions.md, 2026-11-29). It can
+   move to Rust once `#[thread_local]` is stable in `no_std`. Binding a thread
+   to a carrier and the simulation's moves are Rust (carriers.rs), through
+   chimi_runtime_set_current_carrier.
+
+   A parked fiber may resume on another thread (parallel-scheduler.md, step 4
+   PR 4b), and a compiler may keep a thread-local's address, or the thread
+   pointer it comes from, from before a call that parks. So `carrier` reads the
+   thread pointer afresh at every use: on Linux with one volatile instruction
+   plus the variable's offset from it, which is the same on every thread for an
+   initial-exec variable; elsewhere through a call the compiler cannot merge or
+   move. Leaf code that never parks reads it once (`Carrier *const here =
+   carrier;`), since a read now costs more than a plain load. The Rust
+   allocator reads it the same way (heap/allocator.rs, running_carrier). */
 #if defined(__APPLE__)
 #define CARRIER_TLS_MODEL
 #else
@@ -796,19 +782,16 @@ __attribute__((noinline)) static Carrier *carrier_current(void) {
 }
 #endif
 #define carrier (carrier_current())
-#define CARRIER_SIMULATION false
 
-/* Makes `chosen` the calling thread's carrier. A carrier thread binds once,
-   through carrier_thread_enter, before it runs anything that allocates; the
-   main thread binds carrier 0 at startup. */
-static void carrier_bind(Carrier *chosen) {
-  chosen->thread = pthread_self();
-  chosen->bound = true;
-  carrier_this_thread = chosen;
-}
+void chimi_runtime_set_current_carrier(Carrier *chosen);
+void chimi_runtime_set_current_carrier(Carrier *chosen) { carrier_this_thread = chosen; }
 
-static void carrier_migrate(Carrier *parked) { (void)parked; }
-#endif
+/* Binding a thread to a carrier (chimi-runtime carriers.rs). The static
+   wrappers below serve the C fixtures that include this file
+   (tests/fixtures/carrier-threads-stress.c). */
+void chimi_runtime_carrier_bind_v1(Carrier *chosen);
+void chimi_runtime_enter_carrier_thread_v1(void *context, uint32_t index);
+static void carrier_bind(Carrier *chosen) { chimi_runtime_carrier_bind_v1(chosen); }
 
 /* Sizes the carriers at `count`, at least 1 (two in the simulation). Called
    once, on the main thread, before any carrier thread starts and before
@@ -2748,19 +2731,10 @@ static ChimiControl *defect(const char *message, int64_t node) { return new_cont
 void chimi_runtime_guard_host_stack_v1(void);
 #define guard_host_stack chimi_runtime_guard_host_stack_v1
 
-/* Gives the calling thread carrier `index`, which carriers_create made, and
-   then the stack check the main thread has, so a carrier thread does both
-   before its first fiber. */
-static void carrier_thread_enter(size_t index) {
-  carrier_bind(carrier_at(index));
-  if (!CHIMI_REQUIRES_SCHEDULER) guard_host_stack();
-}
-
-/* The scheduler's carrier-enter hook: binds each carrier thread it starts. */
-static void enter_carrier_thread(void *context, uint32_t index) {
-  (void)context;
-  carrier_thread_enter(index);
-}
+/* Gives the calling thread carrier `index`, then the main thread's stack
+   check (chimi-runtime carriers.rs); for the C fixtures that include this
+   file. */
+static void carrier_thread_enter(size_t index) { chimi_runtime_enter_carrier_thread_v1(NULL, (uint32_t)index); }
 
 
 /* Timestamps (time-and-outcomes.md, "Timestamp"): signed nanoseconds since
@@ -3036,39 +3010,10 @@ static ChimiValue *set_value(MapNode *raw) { return chimi_value_pointer_v1(VALUE
 static ChimiValue *json_number_value(const char *raw) { return chimi_value_json_number_v1(raw); }
 
 
-/* Parks the running fiber with `request`. The fiber may resume on another
-   carrier, so nothing read through `carrier` before this call is used after it. */
-static ChimiFiberCommand carrier_request(void *request) {
-  Carrier *parked = carrier;
-  ChimiFiberCommand command = chimi_fiber_request(request, NULL);
-  carrier_migrate(parked);
-  return command;
-}
-
-/* Every scheduler request goes through here. A fiber resumes only by returning from
-   its request, so restoring the caller's heap and allocation target here switches
-   both on every resume: another fiber that ran meanwhile may have changed them, or
-   overflowed its stack while a copy had the target set, leaving it pointing into an
-   area that fiber's end destroyed. Each fiber entry starts with no target.
-   The scheduler applies the channel and task releases this thread queued
-   before it serves `request` (chimi_fiber_handle_drop). */
-static ChimiFiberCommand scheduler_request(void *request) {
-  FiberContext fiber = carrier->fiber;
-  ChimiFiberCommand command = carrier_request(request);
-  carrier->fiber = fiber;
-  return command;
-}
-
 /* Gives `child` the exclusive capabilities under `root`; false (with
    `*cancelled` when this task was cancelled meanwhile) when one cannot move
    (chimi-runtime intrinsics/capabilities.rs). */
 bool chimi_runtime_transfer_to_child_v1(ChimiValue *root, uint64_t child, bool *cancelled);
-
-/* scheduler_request for the Rust intrinsics (chimi-runtime scheduler.rs). */
-uint32_t chimi_runtime_scheduler_request_v1(void *request);
-uint32_t chimi_runtime_scheduler_request_v1(void *request) {
-  return scheduler_request(request);
-}
 
 /* The persistent Map tree, which Set shares, and structural order live in
    runtime/chimi-runtime/src/heap/map.rs and compare.rs. */
@@ -3364,7 +3309,7 @@ static const ChimiProgramHooks program_hooks = {
   /* Every task and incarnation gets a guarded stack. Pages are touched on
      use, so a parked fiber's resident cost follows its deepest call. */
   .stack_bytes = CHIMI_FIBER_STACK_BYTES,
-  .carrier_enter = enter_carrier_thread,
+  .carrier_enter = chimi_runtime_enter_carrier_thread_v1,
 #if CHIMI_PROCESS_KERNEL
   .release_message = chimi_runtime_release_message_v1,
   .release_spec_context = chimi_runtime_release_spec_context_v1,
@@ -3373,12 +3318,6 @@ static const ChimiProgramHooks program_hooks = {
 };
 
 int32_t chimi_rt_main(ChimiNodeFn entry, int32_t argc, const char **argv) {
-  /* The carrier thread-local is C, so binding the main thread to carrier 0
-     happens here. The simulation's second carrier exists from the start;
-     the threaded build sizes its carriers once the runner's arguments are
-     read. */
-  carrier_bind(&carrier_first);
-  if (CARRIER_SIMULATION) carriers_create(2);
   return chimi_runtime_main_v1(entry, argc, argv, CARRIER_SIMULATION, CHIMI_PROCESS_KERNEL, &program_hooks, stdout,
                                stderr);
 }

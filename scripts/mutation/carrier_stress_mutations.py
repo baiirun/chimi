@@ -11,6 +11,7 @@ S = "../../runtime/chimi-fiber/src/scheduler.rs"
 P = "../../runtime/chimi-fiber/src/scheduler/process.rs"
 C = "runtime/native/runtime.c"
 TASK_ENTRY = "../../runtime/chimi-runtime/src/intrinsics/task_entry.rs"
+CARRIERS = "../../runtime/chimi-runtime/src/carriers.rs"
 T = ["carrier_stress"]
 
 MUTATIONS = [
@@ -54,9 +55,9 @@ MUTATIONS = [
         "            self.wake_carrier(ready::Carrier(0));\n        }\n        self.timers.insert(deadline, target)",
         "        }\n        self.timers.insert(deadline, target)",
     )]),
-    dict(name="C1 carrier threads never bind their carrier", file=C, targets=T, edits=[(
-        "  carrier_bind(carrier_at(index));\n  if (!CHIMI_REQUIRES_SCHEDULER) guard_host_stack();",
-        "  (void)index;\n  if (!CHIMI_REQUIRES_SCHEDULER) guard_host_stack();",
+    dict(name="C1 carrier threads never bind their carrier", file=CARRIERS, targets=T, edits=[(
+        "    unsafe { chimi_runtime_carrier_bind_v1(chimi_runtime_carrier_at(index as usize)) };\n",
+        "    let _ = index;\n",
     )]),
     dict(name="C2 process entry skips the bound-carrier check", file=TASK_ENTRY, targets=["runtime_state"],
          filter="the_runtime_state_holds_across_carrier_threads", edits=[(

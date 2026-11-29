@@ -11,6 +11,7 @@ C = "runtime/native/runtime.c"
 RUN = "../../runtime/chimi-runtime/src/run.rs"
 STARTUP = "../../runtime/chimi-runtime/src/startup.rs"
 MAIN = "../../runtime/chimi-runtime/src/program_main.rs"
+CARRIERS = "../../runtime/chimi-runtime/src/carriers.rs"
 
 
 def m(name, old, new):
@@ -22,11 +23,11 @@ MUTATIONS = [
            "        carriers: settings.carriers,",
            "        carriers: 1,"), file=RUN),
     m("carrier threads are not bound",
-      "  .carrier_enter = enter_carrier_thread,",
+      "  .carrier_enter = chimi_runtime_enter_carrier_thread_v1,",
       "  .carrier_enter = NULL,"),
-    m("a carrier thread binds carrier 0",
-      "  carrier_thread_enter(index);\n}",
-      "  carrier_thread_enter(0);\n}"),
+    dict(m("a carrier thread binds carrier 0",
+           "    unsafe { chimi_runtime_carrier_bind_v1(chimi_runtime_carrier_at(index as usize)) };\n",
+           "    unsafe { chimi_runtime_carrier_bind_v1(chimi_runtime_carrier_at(0)) };\n"), file=CARRIERS),
     dict(m("the carriers are never created",
            "        chimi_runtime_carriers_create_v1(runtime.carriers as usize, simulation);\n",
            ""), file=MAIN),
