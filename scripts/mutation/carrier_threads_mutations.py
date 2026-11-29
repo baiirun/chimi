@@ -61,8 +61,8 @@ MUTATIONS = [
         "  HeapTotals sum = {0};\n  for (size_t index = 0; index < carrier_count; ++index) {",
         "  HeapTotals sum = {0};\n  for (size_t index = 1; index < carrier_count; ++index) {")]),
     m("a carrier thread does not bind its carrier", [(
-        "static void carrier_thread_enter(size_t index) {\n  carrier_bind(carrier_at(index));",
-        "static void carrier_thread_enter(size_t index) {\n  (void)index;")]),
+        "    unsafe { chimi_runtime_carrier_bind_v1(chimi_runtime_carrier_at(index as usize)) };\n",
+        "    let _ = index;\n")], file=CARRIERS),
     m("a task on an unbound thread runs", [(
         "    if !bound {",
         "    if false {")], file=TASK_ENTRY),

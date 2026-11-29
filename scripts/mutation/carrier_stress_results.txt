@@ -39,3 +39,7 @@ SURVIVED     M7 forced body waiting on home re-arms its deadline [carrier_stress
 BASELINE ok  [runtime_state -- the_runtime_state_holds_across_carrier_threads] (160s)
 KILLED       C2 process entry skips the bound-carrier check [runtime_state -- the_runtime_state_holds_across_carrier_threads] (56s)
 # result: every mutant killed
+
+# Rerun after the scheduler request and carrier binding moved to Rust (CHI-305 step 6, third PR):
+BASELINE ok  [carrier_stress] (99s)
+KILLED       C1 carrier threads never bind their carrier [carrier_stress] (68s)

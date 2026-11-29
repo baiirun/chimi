@@ -8,33 +8,35 @@ Results: scripts/mutation/carrier_state_results.txt.
 CRATE = "compiler/chimi"
 
 R = "runtime/native/runtime.c"
+# The scheduler request moved to Rust in CHI-305 step 6.
+SCHEDULER = "../../runtime/chimi-runtime/src/scheduler.rs"
 
 
-def m(name, edits, targets, filter=""):
-    return dict(name=name, file=R, edits=edits, targets=targets, filter=filter)
+def m(name, edits, targets, filter="", file=R):
+    return dict(name=name, file=file, edits=edits, targets=targets, filter=filter)
 
+
+RESTORE = "        ptr::write(&raw mut (*current_carrier()).fiber, fiber);\n"
 
 MUTATIONS = [
     m("a resumed fiber keeps the heap another fiber left current",
-      [("  carrier->fiber = fiber;\n  return command;", "  return command;")],
-      ["task_release", "task_combinators"]),
+      [(RESTORE, "        let _ = fiber;\n")],
+      ["task_release", "task_combinators"], file=SCHEDULER),
     m("a resumed fiber gets its heap back but not its allocation target",
-      [("  carrier->fiber = fiber;\n  return command;",
-        "  carrier->fiber.heap = fiber.heap;\n  return command;")],
-      ["task_release", "task_combinators", "cli"]),
+      [(RESTORE, "        (*current_carrier()).fiber.heap = fiber.heap;\n")],
+      ["task_release", "task_combinators", "cli"], file=SCHEDULER),
     m("the carrier starts with no current heap",
       [("static Carrier carrier_states[CARRIER_COUNT] = {{.fiber = {.heap = &main_heap}}};",
         "static Carrier carrier_states[CARRIER_COUNT];")],
       ["language"], "booleans_stay_booleans"),
     m("a new file-scope counter is added outside the carrier",
-      [("static ChimiFiberCommand scheduler_request(void *request) {\n",
-        "static unsigned scheduler_requests;\n"
-        "static ChimiFiberCommand scheduler_request(void *request) {\n"
-        "  if (++scheduler_requests == 0) abort();\n")],
+      [("void chimi_runtime_set_current_carrier(Carrier *chosen) { carrier_this_thread = chosen; }\n",
+        "static unsigned carrier_binds;\n"
+        "void chimi_runtime_set_current_carrier(Carrier *chosen) { if (++carrier_binds == 0) abort(); carrier_this_thread = chosen; }\n")],
       ["runtime_state"]),
     m("a function-local static is added outside the carrier",
-      [("static ChimiFiberCommand scheduler_request(void *request) {\n",
-        "static ChimiFiberCommand scheduler_request(void *request) {\n"
-        "  static unsigned requests;\n  if (++requests == 0) abort();\n")],
+      [("void chimi_runtime_set_current_carrier(Carrier *chosen) { carrier_this_thread = chosen; }\n",
+        "void chimi_runtime_set_current_carrier(Carrier *chosen) {\n"
+        "  static unsigned binds;\n  if (++binds == 0) abort();\n  carrier_this_thread = chosen;\n}\n")],
       ["runtime_state"]),
 ]

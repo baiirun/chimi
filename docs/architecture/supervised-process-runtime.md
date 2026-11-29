@@ -651,8 +651,8 @@ list names the test that fails when it is broken.
   therefore aborts with "allocation graph is inconsistent", in every build,
   not only debug ones. A constant closure's environment is filled once at
   decode time, so it is a captured environment.
-- **The heap switch lives in `runtime.c`.** Every scheduler request goes
-  through `scheduler_request`, which restores the caller's heap when the
+- **The heap switch lives in the runtime, not the scheduler.** Every scheduler request goes
+  through `serve` (chimi-runtime `scheduler.rs`), which restores the caller's heap when the
   request returns. A fiber resumes only by returning from a request, so this
   switches heaps on every resume, and `chimi-fiber` needs no change.
 - **Task results.** The root task runs in the main heap and returns its own
@@ -757,7 +757,7 @@ restores the file. Every mutant was killed. One kill is a timeout.
 | `Task.result` copies without consuming | adopt the result fragment | `native_task_result_can_be_read_on_every_pass_of_a_loop` |
 | A child runs on a copy of its captures | the child gets the parent's callable | `native_a_task_keeps_what_it_captured_after_the_parents_pass_ends` |
 | A message crosses as a copy | the fragment carries the sender's value | `native_a_queued_message_survives_the_senders_later_passes` |
-| The heap follows the resumed fiber | no restore in `scheduler_request` | `native_task_result_preserves_expected_failure_values` and others |
+| The heap follows the resumed fiber | no restore in `serve` (`scheduler.rs`) | `native_task_result_preserves_expected_failure_values` and others |
 | Loops reclaim under the scheduler | skip passes when the scheduler is linked | `native_concurrency_pipeline_runs_in_flat_memory` |
 | Reused small blocks are zeroed | drop the zeroing (Rust since CHI-305 step 5 phase 1, mutated in `scripts/mutation/small_block_mutations.py`) | `heap::small_blocks` unit tests |
 | A channel is released at its last endpoint reference | release at one remaining reference | `native_a_receiver_that_outlives_its_sender_still_receives_the_queued_message` |

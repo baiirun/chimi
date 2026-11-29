@@ -14,3 +14,14 @@ KILLED       a function-local static is added outside the carrier [runtime_state
 # the stack limit. No test can place an overflow there deterministically, so
 # the mutant survives. The restore stays, and it is now one struct copy of the
 # fiber context, so it can no longer be dropped one field at a time.
+
+# Rerun after the scheduler request and carrier binding moved to Rust (CHI-305 step 6, third PR):
+BASELINE ok  [task_release task_combinators] (173s)
+BASELINE ok  [task_release task_combinators cli] (51s)
+BASELINE ok  [runtime_state] (2s)
+KILLED       a resumed fiber keeps the heap another fiber left current [task_release task_combinators] (62s)
+SURVIVED     a resumed fiber gets its heap back but not its allocation target [task_release task_combinators cli] (104s)
+KILLED       a new file-scope counter is added outside the carrier [runtime_state] (59s)
+KILLED       a function-local static is added outside the carrier [runtime_state] (47s)
+# The surviving mutant is the one explained above: the target is NULL at
+# every park, so no deterministic test observes a missing restore of it.

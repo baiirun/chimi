@@ -37,3 +37,8 @@ KILLED       carrier threads are not bound [carriers] (102s)
 BASELINE ok  [carriers] (214s)
 KILLED       the carriers are never created [carriers] (98s)
 # result: every mutant killed
+
+# Rerun after the scheduler request and carrier binding moved to Rust (CHI-305 step 6, third PR):
+BASELINE ok  [carriers] (110s)
+KILLED       carrier threads are not bound [carriers] (89s)
+KILLED       a carrier thread binds carrier 0 [carriers] (100s)
