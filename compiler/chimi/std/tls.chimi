@@ -33,6 +33,8 @@
 /// connection waits, and a fake from `Net.pair` works the same as a socket.
 
 import std/bytes as Bytes.{Bytes}
+import std/clock as Clock.{Clock}
+import std/duration as Duration
 import std/net as Net.{Connection, Listener, NetError}
 import std/resource as Resource
 import std/result as Result.{Err, Ok, Result}
@@ -152,17 +154,22 @@ pub fn server(connection: Connection, identity: Identity) -> Connection {
 /// connection's own `NetError`, and every later read or write fails the
 /// same way; after the handshake the connection behaves as one from
 /// `Tls.server`. While one task drives the handshake, a read or write from
-/// another waits for it. Closing the listener closes `listener`.
+/// another waits for it, trying again after 1 ms, then waits that double up
+/// to 20 ms; `clock` times those waits. Closing the listener closes
+/// `listener`.
 ///
 /// Fails with (from `Net.accept`): what `listener` fails with, and
 /// `NetError.Failed` when the session cannot be made; the accepted
 /// connection is then closed.
 /// Cost: O(1) to make; each accept parses `identity` again.
-pub fn listener(listener: Listener, identity: Identity) -> Listener {
+pub fn listener(listener: Listener, identity: Identity) -> Listener needs {
+  clock: Clock
+} {
+  let given_clock = clock
   Net.listener(fn() {
     let accepted = Net.accept(listener)
     case native_server(identity.certificate, identity.key) {
-      Ok(session) -> deferred(accepted, session)
+      Ok(session) -> deferred(accepted, session, given_clock)
       Err((_, message)) -> {
         Net.close(accepted)
         Failure(NetError.Failed("TLS: ${message}"))
@@ -205,16 +212,18 @@ fn secured(connection: Connection, host: Text, start: fn() -> TlsSession errors 
 // finished handshake answers at once, so later calls cost a few checks.
 // `turns` counts the times a task gave up driving the handshake, so a task
 // that found another driving it waits for that one to finish instead of
-// reading the inner connection beside it.
-fn deferred(connection: Connection, session: TlsSession) -> Connection {
+// reading the inner connection beside it. A watch ends with the task that
+// made it, and the task that accepted a connection usually hands it on and
+// ends; a waiting task then tries again on `clock` instead (CHI-288).
+fn deferred(connection: Connection, session: TlsSession, clock: Clock) -> Connection {
   let turns = Watch.starting_with(0).publisher
   Net.connection(
     Stream.reader(fn() {
-      settle(connection, session, turns)
+      settle(connection, session, turns, clock)
       receive(connection, session)
     }, fn() { Stream.stop(Net.reader(connection)) }),
     Stream.writer(fn(bytes) {
-      settle(connection, session, turns)
+      settle(connection, session, turns, clock)
       send(connection, session, bytes)
     }, fn() { finish(connection, session) }),
     Net.local_address(connection),
@@ -227,31 +236,67 @@ fn deferred(connection: Connection, session: TlsSession) -> Connection {
 }
 
 // The handshake of a deferred connection, driven by one task at a time and
-// failing as a connection does. The claim is given back however the drive
-// ends, a cancel or a timeout included, so a waiting task can take over.
-fn settle(connection: Connection, session: TlsSession, turns: Watch.Publisher<Int>) -> Void {
-  loop _waiting = True {
+// failing as a connection does. The claim is the scope's acquire, so it is
+// given back however the drive ends, a cancel or a timeout included, and a
+// cancel cannot fall between taking it and the release. A task that finds
+// the claim held waits on `turns`; once that watch has gone, it waits 1 ms,
+// then double that up to 20 ms, and tries again, as std/postgres does.
+fn settle(connection: Connection, session: TlsSession, turns: Watch.Publisher<Int>, clock: Clock) -> Void {
+  loop pause = 1 {
     let seen = turn(turns)
-    case native_claim(session) {
-      True -> break Resource.scoped(fn() { Void }, fn(_) {
-        native_unclaim(session)
-        // Past the current count, not `seen`: only the holder of the claim
-        // publishes, so the count it reads now is the latest one.
-        let _ = Result.capture(fn() { Watch.publish(turns, turn(turns) + 1) })
-        Void
-      }, fn(_) { drive(connection, session) })
-      False -> {
-        next_turn(turns, seen)
-        True
+    let drove = Resource.scoped(fn() { native_claim(session) }, fn(claimed) {
+      case claimed {
+        True -> {
+          native_unclaim(session)
+          // Past the current count, not `seen`: only the holder of the
+          // claim publishes, so the count it reads now is the latest one.
+          case turn(turns) {
+            Some(count) -> {
+              let _ = Result.capture(fn() { Watch.publish(turns, count + 1) })
+              Void
+            }
+            None -> Void
+          }
+        }
+        False -> Void
+      }
+    }, fn(claimed) {
+      case claimed {
+        True -> {
+          drive(connection, session)
+          True
+        }
+        False -> False
+      }
+    })
+    case drove {
+      True -> break Void
+      False -> case seen {
+        Some(count) -> {
+          next_turn(turns, count)
+          1
+        }
+        None -> {
+          Clock.sleep(Duration.milliseconds(pause)) using { clock: clock }
+          case pause * 2 > longest_pause {
+            True -> longest_pause
+            False -> pause * 2
+          }
+        }
       }
     }
   }
 }
 
-fn turn(turns: Watch.Publisher<Int>) -> Int {
+// The longest wait, in milliseconds, between a waiting task's tries for a
+// handshake another task drives, once `turns` has gone.
+const longest_pause: Int = 20
+
+// The latest count on `turns`, or None once its watch has gone.
+fn turn(turns: Watch.Publisher<Int>) -> Option<Int> {
   case Result.capture(fn() { Watch.receive(Watch.subscribe(turns)) }) {
-    Ok(Receive.Received(count)) -> count
-    _ -> 0
+    Ok(Receive.Received(count)) -> Some(count)
+    _ -> None
   }
 }
 

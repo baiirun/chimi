@@ -851,7 +851,14 @@ a checksum manifest.
   `Tls.server`. One task at a time drives the handshake: a read or write
   from another task meanwhile waits for it to end (and takes over if it
   was cancelled), so a reader and a writer in two tasks never both read
-  the inner connection for it. Its session lives from `accept` until `Net.close`. Closing
+  the inner connection for it. The waiting task is woken by a watch the
+  accepting task made. A watch ends with the task that made it, and the
+  accepting task usually hands the connection on and ends, so once it has
+  gone the waiting task tries again after 1 ms, then waits that double up
+  to 20 ms, on the clock `Tls.listener` was given (`needs { clock: Clock }`)
+  (CHI-288). Under the virtual clock a socket wait holds time, so that
+  fallback, like any test that mixes sockets and timers, needs
+  `--clock=real`. Its session lives from `accept` until `Net.close`. Closing
   the TLS listener closes `listener`, and its address is `listener`'s.
 - HTTPS is `Http.serve(Tls.listener(listener, identity), settings, handle)`:
   std/http needs nothing of its own, and the handshake falls under the
@@ -981,6 +988,7 @@ refuses the peer's versions.
 | TLS: an OpenSSL server, TLS 1.3 with session tickets and TLS 1.2, twenty exchanges each | `tests/tls.rs` `a_client_talks_to_an_openssl_server` |
 | TLS: empty data records, and up to forty session tickets in one record, are read past | `tests/tls.rs` `the_engine_reads_past_records_without_data` |
 | TLS: a reader and a writer in two tasks share one deferred handshake | `tests/tls.rs` `a_deferred_handshake_is_driven_by_one_task_at_a_time` |
+| TLS: a deferred handshake still works for a reader and a writer once the accepting task has ended | `tests/tls.rs` `a_deferred_handshake_survives_the_accepting_task` |
 | TLS: a listener's accept waits for no client; the first read, or a first write, handshakes; a client that does not speak TLS fails the first read; sessions freed; closing and the address pass through | `tests/tls.rs` `a_tls_listener_hands_over_connections_that_handshake_when_first_used` |
 | HTTPS: `Http.serve` over `Tls.listener` answers over loopback while a silent connection is open, and frees every session | `tests/tls.rs` `http_serve_over_a_tls_listener_is_https` |
 | HTTPS: an OpenSSL client, TLS 1.3 and TLS 1.2, verifying the authority and the host name | `tests/tls.rs` `an_openssl_client_talks_to_a_tls_listener` |

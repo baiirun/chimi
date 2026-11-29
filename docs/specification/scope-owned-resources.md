@@ -246,9 +246,16 @@ with that call's span.
   each member under its own shutdown deadline, and waits until they have
   retired (CHI-237). So a timeout that stops supervisors returns once their
   members have shut down, after the releases.
-- **Not covered yet.** A task that is cancelled outright (`Task.cancel`, a
-  program stop) still stops its supervisors in the same step as it cancels
-  its children, so a child's release cannot use them (CHI-320).
+- **Task end.** A task that ends (returns, fails, or is cancelled) stops
+  its supervisors in the same step as it cancels its children, so a
+  child's release cannot rely on them. Waiting for the children first, as a
+  scope exit does, was tried and kept out (CHI-320): the supervisors kept
+  running and restarting members while the children drained, so a member's
+  defect could end the whole program; a child's release waiting on one of
+  them deadlocked; a program that would have been reported deadlocked hung
+  instead; and a process's shutdown deadline and its supervisors' added up
+  instead of overlapping. A scope differs because its supervisors were
+  never stopped before CHI-237, so none of these could get worse there.
 - **Causes.** The outcome that loses under the order above is not yet
   attached to the winner's cause as a `Displaced` or `Cleanup` suppressed
   cause ([failure context](time-and-outcomes.md#failure-context));
