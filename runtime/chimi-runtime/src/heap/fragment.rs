@@ -116,7 +116,7 @@ impl Table {
             let capacity = self.capacity * 2;
             let mut spilled: Vec<*mut c_void> = Vec::new();
             if spilled.try_reserve_exact(2 * capacity).is_err() {
-                // SAFETY: a function of runtime.c that does not return.
+                // SAFETY: `chimi_runtime_exhausted_memory` does not return.
                 unsafe { chimi_runtime_exhausted_memory() }
             }
             spilled.resize(2 * capacity, ptr::null_mut());

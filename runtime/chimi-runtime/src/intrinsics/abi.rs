@@ -1,5 +1,5 @@
 //! The C view of the intrinsic families, which the C fixtures that include
-//! `runtime.c` call: these serve the std/map, std/set, std/json, std/decimal, std/bytes and
+//! `runtime_harness.h` call: these serve the std/map, std/set, std/json, std/decimal, std/bytes and
 //! std/duration intrinsics, and `Debug.crash`, `Option.unwrap_or_fail`,
 //! std/text and std/list, std/test's assertions, recorders, scripts and
 //! mailboxes, std/cause with the failure causes the interpreter loop

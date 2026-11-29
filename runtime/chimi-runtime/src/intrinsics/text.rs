@@ -1,5 +1,5 @@
 //! A growing text on the running fiber's heap, as `runtime.c`'s
-//! `TextBuffer`: it starts at 64 bytes and doubles, each growth a new
+//! `TextBuffer` was: it starts at 64 bytes and doubles, each growth a new
 //! allocation that copies the old bytes, and it keeps a NUL after its bytes.
 //! The growth is the C's step for step, so memory reports do not change.
 

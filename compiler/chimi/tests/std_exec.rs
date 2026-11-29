@@ -304,6 +304,18 @@ test "two tasks wait for one child" {
 test "a cancelled wait kills and reaps the child" {
   let got = attempt(fn() {
     Exec.start(Exec.command("/bin/sh", ["-c", "echo $$ > cancelled.pid; exec sleep 30"]), fn(child) {
+      // Wait until the child wrote its pid, so a slow (sanitized) shell is
+      // not killed between creating the file and writing it.
+      loop tries = 0 {
+        let written = Exec.run(Exec.command("/bin/sh", ["-c", "test -s cancelled.pid"]))
+        case written {
+          Status.Exited(0) -> break Void
+          _ -> {
+            Clock.sleep(Duration.milliseconds(10))
+            tries + 1
+          }
+        }
+      }
       Task.timeout(fn() { Exec.wait(child) }, Duration.milliseconds(300))
     })
   }) using { commands: Exec.host_for_tests() }
@@ -329,6 +341,10 @@ test "a wait after release is Closed" {
     // take most of the budget below, so it is built once before the timed run.
     if std::env::var("CHIMI_TEST_RUNTIME_SANITIZE").is_ok_and(|value| !value.trim().is_empty()) {
         assert_passed(&scratch.chimi(&["test", "cases.chimi", "--clock=real"]), 7);
+        // The timed run waits for fresh pid files, not this run's.
+        for file in ["left.pid", "cancelled.pid"] {
+            let _ = std::fs::remove_file(scratch.0.join(file));
+        }
     }
     let started = Instant::now();
     let run = scratch.chimi(&["test", "cases.chimi", "--clock=real"]);

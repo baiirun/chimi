@@ -1,4 +1,4 @@
-//! The heap's shared layout with `runtime.c`, the collector's oracle, and
+//! The heap's shared layout with the C harnesses (`runtime_harness.h`), the collector's oracle, and
 //! the parts that have moved to Rust: allocation, the young chunks, the
 //! regions' start and end, the collector, fragment copies, the heaps'
 //! creation and end, the capability walk, the value cells, the list vector,
@@ -33,7 +33,6 @@ pub mod layout;
 #[cfg(unix)]
 pub mod small_blocks;
 #[cfg(all(feature = "runtime-c", unix))]
-mod small_blocks_abi;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod transfer;
 pub mod verify;

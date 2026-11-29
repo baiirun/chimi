@@ -1,8 +1,7 @@
-//! The intrinsics of the native runtime that have moved from `runtime.c`
-//! (CHI-305 step 5, phase 5): the program's tables and the standard values
-//! built from them, then each family of intrinsics. The evaluator reaches a
-//! family through [`dispatch`]; `runtime.c` serves the intrinsics that have
-//! not moved.
+//! The intrinsics of the native runtime, moved from `runtime.c` in CHI-305
+//! step 5: the program's tables and the standard values built from them,
+//! then each family of intrinsics. The evaluator reaches a family through
+//! [`dispatch`].
 
 mod abi;
 pub mod assertions;

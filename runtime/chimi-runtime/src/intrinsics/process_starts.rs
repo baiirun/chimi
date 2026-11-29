@@ -61,7 +61,7 @@ fn keep<T>(list: &mut Vec<*mut T>, item: *mut T) {
     list.push(item);
 }
 
-/// A spec's context, as runtime.c's `release_spec_context` frees it.
+/// A spec's context, as the scheduler's `release_spec_context` hook frees it.
 ///
 /// # Safety
 /// `context` came from [`Marshal::spec`] and was never sent.

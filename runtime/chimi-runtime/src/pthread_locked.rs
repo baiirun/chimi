@@ -2,8 +2,8 @@
 //! calls go through the C library, where ThreadSanitizer intercepts them, so
 //! its race checks on the C side still see each holder's accesses ordered
 //! even though it cannot see inside this crate. Use it for state that Rust
-//! code will reach without a `runtime.c` lock held; [`crate::serialized`]
-//! stays for state the C side still guards.
+//! code will reach without another lock held; [`crate::serialized`]
+//! stays for state a caller already guards with its own lock.
 //!
 //! The mutex is the platform default, so a holder that reenters the lock
 //! deadlocks instead of aborting: `with` bodies must not call back into code

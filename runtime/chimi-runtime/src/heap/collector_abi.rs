@@ -1,5 +1,6 @@
-//! The C view of [`super::collector`]: `runtime.c`'s loops and regions call
-//! these at a pass boundary and at a region's end, with the running carrier.
+//! The C view of [`super::collector`]: the white-box C test harnesses
+//! (`runtime_harness.h`) call these, while the runtime itself calls
+//! [`super::collector`] directly.
 
 use super::collector;
 use super::layout::{AllocationScope, Carrier, Control, HeapStatus, Value};

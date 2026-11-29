@@ -2,8 +2,9 @@
 //! binding call's arguments, building the values it returns, and its
 //! results (CHI-305 step 5, phase 6). A `ChimiBindingValue` is a [`Value`]
 //! and a `ChimiBindingResult` a [`Control`], so these hand the runtime's own
-//! pointers across. Handles, waits and cancellation checks stay in
-//! `runtime.c` with the handle lock and the scheduler requests they make.
+//! pointers across. Handles, waits and cancellation checks live in
+//! `binding_calls.rs` with the handle lock and the scheduler requests they
+//! make.
 //! Every value is allocated in the order `runtime.c` allocated it, so memory
 //! reports do not change.
 

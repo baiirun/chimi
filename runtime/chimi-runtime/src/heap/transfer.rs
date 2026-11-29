@@ -1,6 +1,7 @@
 //! The capability walk (CHI-305 step 5, phase 3): visits every part of a
 //! value graph once and hands each exclusive capability in it to
-//! `runtime.c`, which transfers it to a child task or records it for a send.
+//! `chimi_runtime_transfer_capability_v1` (`intrinsics/capabilities.rs`),
+//! which transfers it to a child task or records it for a send.
 //!
 //! The walk keeps its own stack, so a graph of any nesting depth costs heap,
 //! not the fiber's 64 KiB stack. A part reachable twice (shared after a
@@ -58,7 +59,7 @@ fn slot_of(pointer: *const c_void, capacity: usize) -> usize {
 fn empty_table(capacity: usize) -> Vec<*const c_void> {
     let mut slots = Vec::new();
     if slots.try_reserve_exact(capacity).is_err() {
-        // SAFETY: a function of runtime.c that does not return.
+        // SAFETY: `chimi_runtime_exhausted_memory` does not return.
         unsafe { chimi_runtime_exhausted_memory() }
     }
     slots.resize(capacity, ptr::null());
@@ -112,7 +113,7 @@ impl Pending {
         if self.0.len() == self.0.capacity() {
             let more = if self.0.capacity() == 0 { 64 } else { self.0.capacity() };
             if self.0.try_reserve_exact(more).is_err() {
-                // SAFETY: a function of runtime.c that does not return.
+                // SAFETY: `chimi_runtime_exhausted_memory` does not return.
                 unsafe { chimi_runtime_exhausted_memory() }
             }
         }
@@ -120,7 +121,7 @@ impl Pending {
     }
 }
 
-/// Queues the parts of `value`, or hands it to `runtime.c` when it is a
+/// Queues the parts of `value`, or hands it on for transfer when it is a
 /// capability; false when that hand-off fails.
 ///
 /// # Safety
@@ -229,11 +230,11 @@ unsafe fn walk_part(part: Part, pointer: *mut c_void, pending: &mut Pending) {
     }
 }
 
-/// Hands every capability reachable from `root` to `runtime.c` for
-/// `transfer`, stopping at the first hand-off that fails. False when one
-/// failed. Adds the visited set's probes to `probes`, which the caller
-/// folds into the carrier it ends on: a hand-off can switch fibers, so the
-/// carrier the walk started on may not be the one it ends on.
+/// Hands every capability reachable from `root` on for `transfer`, stopping
+/// at the first hand-off that fails. False when one failed. Adds the visited
+/// set's probes to `probes`, which the caller folds into the carrier it ends
+/// on: a hand-off can switch fibers, so the carrier the walk started on may
+/// not be the one it ends on.
 ///
 /// # Safety
 /// `root` is null or a live value whose graph the current task may read;

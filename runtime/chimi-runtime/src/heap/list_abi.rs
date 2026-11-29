@@ -1,5 +1,6 @@
-//! The C view of [`super::list`]: `runtime.c`'s list builders call these
-//! on the running fiber.
+//! The C view of [`super::list`]: the white-box C test harnesses
+//! (`runtime_harness.h`) call these, while the runtime itself calls
+//! [`super::list`] directly.
 
 use super::layout::{Carrier, ListVector, Value};
 use super::list;

@@ -1,6 +1,6 @@
 //! The binding API of `compiler/chimi/runtime/native/chimi_binding.h`, as
-//! the runtime exports it (`runtime.c` for handles and waits,
-//! `intrinsics/binding_values.rs` for values and results), and a safe view of
+//! the runtime exports it (`intrinsics/binding_calls.rs` for handles and
+//! waits, `intrinsics/binding_values.rs` for values and results), and a safe view of
 //! one call over it.
 //!
 //! A [`Call`] lives for one binding function's run. The runtime owns every

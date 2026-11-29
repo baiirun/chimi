@@ -287,7 +287,7 @@ fn drain_blocking(console: &mut Console, index: usize) {
     }
 }
 
-/// Writes every queued line, blocking: `runtime.c` calls it at exit and
+/// Writes every queued line, blocking: the run calls it at exit and
 /// before its reports.
 #[unsafe(no_mangle)]
 pub extern "C" fn chimi_runtime_console_drain_v1() {

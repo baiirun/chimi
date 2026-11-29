@@ -6,11 +6,10 @@
 //! alone, called from C on every allocation and free, cost the map loop
 //! 4.6% (decisions.md, 2026-11-26).
 //!
-//! `runtime.c` calls these with the running carrier, which it reads from its
-//! thread-local, and keeps the rest for now: the young chunks and their
-//! cache, the collector, and the memory report. What this needs from it
-//! comes in through the `chimi_runtime_*` imports below, which is why the
-//! module builds only into the runtime archives (feature `runtime-c`).
+//! The rest of the runtime calls these with the running carrier, which comes
+//! from `runtime.c`'s thread-local. What this needs from C comes in through
+//! the `chimi_runtime_*` imports below, which is why the module builds only
+//! into the runtime archives (feature `runtime-c`).
 //!
 //! Every count wraps, as the C it replaced did: a carrier's counts are
 //! signed or unsigned deltas that another carrier's frees can carry below
@@ -93,7 +92,7 @@ pub static mut chimi_runtime_static_area: AllocationArea = {
 };
 
 /// A carrier folds its footprint change into the process-wide counters once
-/// it has moved this far from what it last folded (`runtime.c`'s
+/// it has moved this far from what it last folded (the harness's
 /// `FOOTPRINT_FOLD_BYTES`).
 const FOOTPRINT_FOLD_BYTES: i64 = 64 * 1024;
 

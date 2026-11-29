@@ -9,8 +9,8 @@
 //! is a tuple of its text and its node (-1 when unknown), and `caused_by` is a
 //! cause or Void. A live outcome holds its cause in `Control.cause`; null
 //! means the fresh cause of the outcome itself, built only when read.
-//! `Cause.context` calls a function, so it stays with `runtime.c`'s dispatch
-//! and builds its frame here. Values are allocated in the order `runtime.c`
+//! `Cause.context` calls a function, so it lives with the scopes
+//! (`scopes.rs`) and builds its frame here. Values are allocated in the order `runtime.c`
 //! allocated them, so memory reports do not change.
 
 use core::ffi::{CStr, c_char};
@@ -571,7 +571,7 @@ unsafe fn cause_option(cause: *mut Value) -> *mut Value {
     }
 }
 
-/// The std/cause intrinsics but `Cause.context`, which `runtime.c` keeps
+/// The std/cause intrinsics but `Cause.context`, which `scopes.rs` serves
 /// because it calls a function.
 ///
 /// # Safety

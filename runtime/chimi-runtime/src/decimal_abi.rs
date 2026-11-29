@@ -1,7 +1,8 @@
-//! The C view of [`crate::decimal`], declared again in `runtime.c` as
+//! The C view of [`crate::decimal`], which the C test harnesses and the
+//! structural compare call, declared again in `runtime_harness.h` as
 //! `ChimiDecimal`, the layout of a `Decimal` value's payload. The version
-//! suffix changes with the layout, so a stale archive fails to link instead
-//! of misreading memory.
+//! suffix changes with the layout, so a stale archive fails to link instead of
+//! misreading memory.
 //!
 //! Every function takes decimals the runtime built through these functions,
 //! so an out-of-range one is a runtime bug and aborts the program.

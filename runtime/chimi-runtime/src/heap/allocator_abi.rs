@@ -1,9 +1,9 @@
-//! The C view of [`super::allocator`]: `runtime.c`'s `allocate`,
-//! `release_allocation` and footprint helpers call these with the running
-//! carrier.
+//! The C view of [`super::allocator`]: the white-box C test harnesses
+//! (`runtime_harness.h`) call these, while the runtime itself calls
+//! [`super::allocator`] directly.
 
 use super::allocator;
-use super::layout::{AllocationHeader, Carrier};
+use super::layout::Carrier;
 
 /// [`allocator::allocate`].
 ///
@@ -13,16 +13,6 @@ use super::layout::{AllocationHeader, Carrier};
 pub unsafe extern "C" fn chimi_allocate_v1(count: usize, size: usize) -> *mut u8 {
     // SAFETY: the caller's contract.
     unsafe { allocator::allocate(count, size) }
-}
-
-/// [`allocator::release`].
-///
-/// # Safety
-/// As for `release`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_release_allocation_v1(here: *mut Carrier, header: *mut AllocationHeader) {
-    // SAFETY: the caller's contract.
-    unsafe { allocator::release(here, header) }
 }
 
 /// [`allocator::footprint_add`].
