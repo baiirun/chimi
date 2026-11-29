@@ -244,8 +244,11 @@ with that call's span.
   since their releases may use the roots too. It then stops the roots
   started in it or moved down to it that are still running, newest first,
   each member under its own shutdown deadline, and waits until they have
-  retired (CHI-237). So a timeout that stops supervisors returns once their members
-  have shut down, after the releases.
+  retired (CHI-237). So a timeout that stops supervisors returns once their
+  members have shut down, after the releases.
+- **Not covered yet.** A task that is cancelled outright (`Task.cancel`, a
+  program stop) still stops its supervisors in the same step as it cancels
+  its children, so a child's release cannot use them (CHI-320).
 - **Causes.** The outcome that loses under the order above is not yet
   attached to the winner's cause as a `Displaced` or `Cleanup` suppressed
   cause ([failure context](time-and-outcomes.md#failure-context));
