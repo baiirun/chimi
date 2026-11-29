@@ -56,7 +56,7 @@ impl Evaluator<'_> {
     /// message. A defect raised at an assertion call (`CoreProgram::
     /// assertion_calls`) passes through, and an outcome that is not a defect
     /// fails the test at `call_node`. The interpreter has no child tasks, so
-    /// there is nothing to cancel; `runtime.c` cancels the scope's children.
+    /// there is nothing to cancel; the native runtime cancels the scope's children.
     pub(super) fn invoke_capture_defect(
         &mut self,
         arguments: Vec<RuntimeValue>,
@@ -77,9 +77,6 @@ impl Evaluator<'_> {
             Control::Defect { message, node, .. }
                 if !node.is_some_and(|node| self.is_assertion_call(node)) =>
             {
-                // Native defect messages are C strings, so the text ends at the
-                // first NUL there; cutting it here keeps both backends' values equal.
-                let message = message.split('\0').next().unwrap_or_default().to_owned();
                 Control::Success(RuntimeValue::Text(message))
             }
             Control::Success(value) => not_a_defect(CAPTURE_RETURNED_HEADING, &value),

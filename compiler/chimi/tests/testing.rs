@@ -523,6 +523,24 @@ fn capture_defect_returns_the_message_and_fails_on_any_other_outcome() {
     );
 }
 
+// CHI-194: a captured defect message keeps U+0000 on both backends.
+#[test]
+fn capture_defect_keeps_nul_bytes_in_the_message() {
+    let source = concat!(
+        "import std/debug as Debug\n",
+        "import std/test as Test\n",
+        "import std/text as Text\n",
+        "\n",
+        "test \"keeps U+0000\" {\n",
+        "  let message = Test.capture_defect(fn() -> Int { Debug.crash(\"a\\u{0}b\") })\n",
+        "  message |> Test.assert_equal(\"a\\u{0}b\")\n",
+        "  Text.byte_length(message) |> Test.assert_equal(3)\n",
+        "}\n",
+    );
+    let run = both_backends("capture-nul", source, &[]);
+    assert_eq!(run.status, Some(0), "{}{}", run.stdout, run.stderr);
+}
+
 /// Native only, as tasks are: the child would print after 10 virtual seconds
 /// if the defect left it running.
 #[test]
