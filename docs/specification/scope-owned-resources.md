@@ -233,8 +233,22 @@ with that call's span.
   started.
 - **ABI.** `CHIMI_FIBER_ABI_VERSION` 13 and native runtime ABI 31 added these
   requests; the channel variants moved them to 15 and 33.
-- **Not covered yet.** A supervisor started inside a scope is not stopped
-  when the scope is cancelled (CHI-237).
+- **Supervisors** (`scheduler/process.rs`). A root supervisor a task starts
+  records the task's innermost scope, and moves down to the enclosing scope
+  when the task leaves that one, as a child task does. A timeout scope that
+  fires does not stop its roots at once: until the cancellation reaches a
+  cancellation point the task keeps running, and its releases run after
+  that, so both may still use them (`Otel.export` flushes its logs process
+  in a release and then stops it). Leaving a fired or drained scope
+  (`Test.capture_defect`) first waits for its cancelled children to drain,
+  since their releases may use the roots too. It then stops the roots
+  started in it or moved down to it that are still running, newest first,
+  each member under its own shutdown deadline, and waits until they have
+  retired (CHI-237). So a timeout that stops supervisors returns once their
+  members have shut down, after the releases.
+- **Not covered yet.** A task that is cancelled outright (`Task.cancel`, a
+  program stop) still stops its supervisors in the same step as it cancels
+  its children, so a child's release cannot use them (CHI-320).
 - **Causes.** The outcome that loses under the order above is not yet
   attached to the winner's cause as a `Displaced` or `Cleanup` suppressed
   cause ([failure context](time-and-outcomes.md#failure-context));

@@ -428,6 +428,9 @@ impl Scheduler {
             }
         }
         let leaving: Vec<ScopeId> = removed.iter().map(|entry| entry.id).collect();
+        // A root moved under a fired scope is stopped when the task leaves
+        // that scope (`exit_scope`).
+        self.move_scope_roots(task, &leaving, below);
         let children = self.scope_children(task, &leaving);
         for child in children {
             self.tasks
@@ -477,11 +480,23 @@ impl Scheduler {
         let fired = record.scopes[index..]
             .iter()
             .any(|entry| entry.fired || entry.draining);
-        let children = self.scope_children(task, &leaving);
-        if fired && !children.is_empty() {
-            return ScopeExit::Pending;
+        if fired {
+            // The scope's children drain first: their releases, like the
+            // task's own, may still use its roots. Then the roots started in
+            // the fired scope, or moved down to it from the entries above
+            // it, are stopped, and the exit waits until they have retired
+            // (CHI-237). A stop can retire a root at once, so that wait is
+            // decided after it.
+            if !self.scope_children(task, &leaving).is_empty() {
+                return ScopeExit::Pending;
+            }
+            let roots = self.scope_roots(task, &leaving);
+            self.stop_roots(roots);
+            if !self.scope_roots(task, &leaving).is_empty() {
+                return ScopeExit::Pending;
+            }
         }
-        let entry = record.scopes[index];
+        let entry = self.tasks[&task].scopes[index];
         self.pop_entries(task, index);
         if cancelled {
             let transition = self.channels.abort_arrivals(task, entry.entered_at);
@@ -575,6 +590,10 @@ impl Scheduler {
                 self.cancel_task(child, TaskOutcome::Cancelled);
             }
         }
+        // Root supervisors started in these scopes are stopped when the
+        // task leaves the fired scope (`exit_scope`), after its releases
+        // ran, not here: until the cancellation reaches a cancellation point
+        // the task keeps running and may still use them (CHI-237).
     }
 
     /// Cancels `task` with `outcome`. A task that holds a `Resource.scoped`
@@ -663,6 +682,7 @@ impl Scheduler {
         for child in self.scope_children(task, &nested) {
             self.cancel_task(child, TaskOutcome::Cancelled);
         }
+        // Its roots are stopped when the task leaves the scope (`exit_scope`).
         true
     }
 
