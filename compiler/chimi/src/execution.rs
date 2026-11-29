@@ -3433,6 +3433,48 @@ mod tests {
         }
     }
 
+    /// The AVL invariant at every node: children at most one apart in height,
+    /// the stored height one more than the taller child, and keys in order.
+    /// Returns the height.
+    fn check_avl(node: Option<&super::RuntimeMapNode>, low: i64, high: i64) -> u16 {
+        let Some(node) = node else { return 0 };
+        let RuntimeValue::Integer(key) = node.key else {
+            unreachable!("every key is an Int")
+        };
+        assert!(low < key && key < high, "key {key} out of order");
+        let left = check_avl(node.left.as_deref(), low, key);
+        let right = check_avl(node.right.as_deref(), key, high);
+        assert!(left.abs_diff(right) <= 1, "heights {left} and {right} under key {key}");
+        assert_eq!(node.height, 1 + left.max(right), "height at key {key}");
+        node.height
+    }
+
+    /// Insertions and removals in a scrambled order reach every rotation,
+    /// single and double, on both sides (the mirrored order swaps the sides),
+    /// and removals of nodes with two children; the invariant holds after each
+    /// change. `tests/fixtures/native-map-runtime.c` is the same check of the
+    /// native tree.
+    #[test]
+    fn scrambled_changes_keep_every_map_node_balanced() {
+        const COUNT: i64 = 512;
+        for mirrored in [false, true] {
+            let key = |step: i64, factor: i64| {
+                let key = (step * factor) % COUNT;
+                RuntimeValue::Integer(if mirrored { COUNT - 1 - key } else { key })
+            };
+            let mut map = RuntimeMap::default();
+            for step in 0..COUNT {
+                map = map.put(key(step, 197), RuntimeValue::Void, &order);
+                check_avl(map.root.as_deref(), -1, COUNT);
+            }
+            for step in (0..COUNT).step_by(2) {
+                map = map.remove(&key(step, 311), &order).expect("the key is held");
+                check_avl(map.root.as_deref(), -1, COUNT);
+            }
+            assert_eq!(map.size(), (COUNT / 2) as usize);
+        }
+    }
+
     /// Nesting depth for the teardown tests: far more levels than `SMALL_STACK` holds
     /// frames, so freeing or writing that recurses once per level overflows it.
     const DEPTH: usize = 100_000;
