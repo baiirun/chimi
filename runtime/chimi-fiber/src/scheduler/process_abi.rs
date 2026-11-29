@@ -6,8 +6,8 @@ use super::process::{
     ProcessSpec, Receipt, Restart, Restarts, StartError, SupervisorId, SupervisorState, Waiter,
 };
 use super::{
-    CapabilityViolationReport, MessageRelease, ProcessDefectReport, SendFailure,
-    SpecContextRelease, TaskContextRelease, ValueCopy, ValueRelease,
+    AbandonedHeapRelease, CapabilityViolationReport, MessageRelease, ProcessDefectReport,
+    SendFailure, SpecContextRelease, TaskContextRelease, ValueCopy, ValueRelease,
 };
 use super::{
     ClockMode, DEADLOCK_DEFECT_CODE, Idle, ParkedTask, RESPONSE_CANCELLED,
@@ -170,6 +170,9 @@ pub struct ChimiSchedulerConfig {
     /// fiber, with `carrier_context` and the carrier's index. May be null.
     pub carrier_enter: Option<CarrierEnter>,
     pub carrier_context: *mut c_void,
+    /// Frees an abandoned fiber's heap, with `release_context`
+    /// (`ChimiAbandonedHeapRelease` in chimi_fiber.h). May be null.
+    pub release_abandoned_heap: Option<AbandonedHeapRelease>,
 }
 
 pub type CarrierEnter = unsafe extern "C" fn(*mut c_void, u32);
@@ -1122,6 +1125,7 @@ pub unsafe extern "C" fn chimi_scheduler_run(
         release_channel_value: config.release_channel_value,
         copy_channel_value: config.copy_channel_value,
         release_task_context: config.release_task_context,
+        release_abandoned_heap: config.release_abandoned_heap,
         release_context: config.release_context,
         capability_violation_report: config.capability_violation_report,
         violation_context: config.capability_violation_context,

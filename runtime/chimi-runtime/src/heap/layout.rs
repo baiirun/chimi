@@ -649,6 +649,7 @@ pub struct SchedulerConfig {
     pub carriers: u32,
     pub carrier_enter: *const c_void,
     pub carrier_context: *mut c_void,
+    pub release_abandoned_heap: *const c_void,
 }
 
 impl SchedulerConfig {
@@ -1990,6 +1991,7 @@ pub const LAYOUT: &[Fact] = facts! {
     field("ChimiSchedulerConfig" SchedulerConfig, "carriers", carriers)
     field("ChimiSchedulerConfig" SchedulerConfig, "carrier_enter", carrier_enter)
     field("ChimiSchedulerConfig" SchedulerConfig, "carrier_context", carrier_context)
+    field("ChimiSchedulerConfig" SchedulerConfig, "release_abandoned_heap", release_abandoned_heap)
     constant("CHIMI_SCHEDULER_CLOCK_REAL" SchedulerConfig::CLOCK_REAL)
     constant("CHIMI_SCHEDULER_CLOCK_VIRTUAL" SchedulerConfig::CLOCK_VIRTUAL)
     size("ChimiProgramHooks" ProgramHooks)

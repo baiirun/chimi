@@ -24,8 +24,9 @@ use crate::intrinsics::console_io::{chimi_runtime_console_drain_v1, chimi_runtim
 use crate::intrinsics::metrics_host::{chimi_runtime_metrics_document_v1, chimi_runtime_metrics_started_v1};
 use crate::intrinsics::signals::{chimi_runtime_signal_fd_v1, chimi_runtime_stop_signal_v1, chimi_runtime_user_signals_v1};
 use crate::intrinsics::task_entry::{
-    chimi_runtime_copy_channel_word_v1, chimi_runtime_release_channel_word_v1, chimi_runtime_release_task_context_v1,
-    chimi_runtime_release_task_word_v1, chimi_runtime_run_root_v1, chimi_runtime_task_entry_v1,
+    chimi_runtime_copy_channel_word_v1, chimi_runtime_release_abandoned_heap_v1, chimi_runtime_release_channel_word_v1,
+    chimi_runtime_release_task_context_v1, chimi_runtime_release_task_word_v1, chimi_runtime_run_root_v1,
+    chimi_runtime_task_entry_v1,
 };
 use crate::outcome::chimi_runtime_print_outcome_v1;
 use crate::scheduler;
@@ -261,6 +262,7 @@ unsafe fn execute(runtime: *mut Runtime, entry: NodeFn, environment: *mut Enviro
         carriers: settings.carriers,
         carrier_enter: chimi_runtime_enter_carrier_thread_v1 as *const c_void,
         carrier_context: ptr::null_mut(),
+        release_abandoned_heap: chimi_runtime_release_abandoned_heap_v1 as *const c_void,
     };
     chimi_runtime_reset_counted_handles_v1();
     // SAFETY: the caller's contract; the configuration's root context is

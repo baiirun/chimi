@@ -2273,12 +2273,11 @@ impl Scheduler {
         );
     }
 
-    /// A forced body parked again. Its fiber cannot be destroyed while
-    /// parked (destruction would unwind through C and abort), so it is
-    /// abandoned and the incarnation terminates as forced.
+    /// A forced body parked again: its fiber is abandoned
+    /// (`abandon_parked_fiber`) and the incarnation terminates as forced.
     pub(super) fn abandon_forced(&mut self, task: TaskId) {
+        self.abandon_parked_fiber(task);
         let record = self.tasks.get_mut(&task).expect("forced incarnation");
-        std::mem::forget(record.fiber.take());
         record.request = std::ptr::null_mut();
         self.force_terminal(task, TaskOutcome::Cancelled, true);
     }

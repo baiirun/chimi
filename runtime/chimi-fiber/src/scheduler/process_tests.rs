@@ -108,10 +108,25 @@ struct Log {
     released_specs: Vec<usize>,
     /// Times at which sleeping tasks woke.
     woke: Vec<(u64, i64)>,
+    /// For each abandoned-heap hook call, the mark the fiber that parked
+    /// last on this thread left (`PARKING_MARK`).
+    abandoned_heaps: Vec<u64>,
 }
 
 thread_local! {
     static LOG: RefCell<Log> = RefCell::new(Log::default());
+    /// Set by a body just before a park it is abandoned at, so the
+    /// abandoned-heap hook can tell whose park it follows; as the host reads
+    /// the heap the carrier names. Taken by the hook.
+    static PARKING_MARK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+const PARKS_MARK: u64 = 0xA1;
+const STARTS_AFTER_FORCE_MARK: u64 = 0xA2;
+const UNWIND_START_MARK: u64 = 0xA3;
+
+fn mark_parking(mark: u64) {
+    PARKING_MARK.with(|cell| cell.set(mark));
 }
 
 fn log<T>(f: impl FnOnce(&mut Log) -> T) -> T {
@@ -151,6 +166,11 @@ unsafe extern "C" fn record_release(_context: *mut c_void, message: u64) {
 
 unsafe extern "C" fn record_spec_release(_context: *mut c_void, spec: *mut c_void) {
     log(|log| log.released_specs.push(spec as usize));
+}
+
+unsafe extern "C" fn record_abandoned_heap(_context: *mut c_void) {
+    let mark = PARKING_MARK.with(|cell| cell.replace(0));
+    log(|log| log.abandoned_heaps.push(mark));
 }
 
 // ----- What a body does, through the request ABI -------------------------
@@ -385,6 +405,7 @@ fn cleanup(behavior: Behavior, me: u64) -> ChimiFiberResult {
         },
         // A forced body is abandoned at its next park, so this never returns.
         OnCancel::Parks => loop {
+            mark_parking(PARKS_MARK);
             unsafe { chimi_fiber_park(ptr::null()) };
         },
         // Abandoned at the start's park, so this never returns either.
@@ -401,6 +422,7 @@ fn cleanup(behavior: Behavior, me: u64) -> ChimiFiberResult {
             request.supervisor = 999;
             request.restart = RESTART_NEVER;
             request.spec = &spec;
+            mark_parking(STARTS_AFTER_FORCE_MARK);
             let _ = supervisor_call(request);
             unreachable!("a forced body is abandoned at its next park");
         }
@@ -487,6 +509,7 @@ impl Lab {
         let mut options = SchedulerOptions::new(STACK, trace_mode, ClockMode::Virtual);
         options.release_message = Some(record_release);
         options.release_spec_context = Some(record_spec_release);
+        options.release_abandoned_heap = Some(record_abandoned_heap);
         Self {
             scheduler: Scheduler::with_options(options),
         }
@@ -2661,6 +2684,7 @@ fn run_c(entry: ChimiFiberEntry, trace_mode: u32) -> (SchedulerOutcome, Vec<Sche
         carriers: 0,
         carrier_enter: None,
         carrier_context: ptr::null_mut(),
+        release_abandoned_heap: None,
     };
     let outcome = unsafe { chimi_scheduler_run(&config) };
     (outcome, events)
@@ -2834,6 +2858,7 @@ fn ob07_the_process_abi_layouts_match_the_c_header() {
         offset_of!(ChimiSchedulerConfig, carriers),
         offset_of!(ChimiSchedulerConfig, carrier_enter),
         offset_of!(ChimiSchedulerConfig, carrier_context),
+        offset_of!(ChimiSchedulerConfig, release_abandoned_heap),
         size_of::<ChimiInjectedSignal>(),
         offset_of!(ChimiInjectedSignal, code),
         offset_of!(ChimiInjectedSignal, at),
@@ -2913,7 +2938,7 @@ fn ob07_the_process_abi_layouts_match_the_c_header() {
         VIOLATION_UNKNOWN_TASK as usize,
     ];
     assert_eq!(&c[..count], &rust[..]);
-    assert_eq!(crate::chimi_fiber_abi_version(), 35);
+    assert_eq!(crate::chimi_fiber_abi_version(), 36);
 }
 
 // ----- Review regressions (ts-c1f62f, ts-3d5b38) --------------------------
@@ -3624,6 +3649,7 @@ unsafe extern "C" fn starts_while_unwinding(context: *mut c_void) -> ChimiFiberR
     request.supervisor = context as u64;
     request.restart = RESTART_NEVER;
     request.spec = &spec;
+    mark_parking(UNWIND_START_MARK);
     let _ = supervisor_call(request);
     unreachable!("an unwind that parks again is abandoned");
 }
@@ -3648,6 +3674,11 @@ fn a_start_issued_in_a_cancellation_unwind_still_releases_its_context() {
     );
     assert!(lab.started().is_empty(), "the start was not served");
     assert_eq!(log(|log| log.released_specs.clone()), [0x51]);
+    assert_eq!(
+        log(|log| log.abandoned_heaps.clone()),
+        [UNWIND_START_MARK],
+        "the host frees the abandoned unwind's heap once, right after its park"
+    );
 }
 
 /// Starts a supervisor whose policy nests past the depth limit, with
@@ -3739,6 +3770,11 @@ fn a_forced_body_abandoned_at_a_start_still_releases_its_context() {
     let mut released = log(|log| log.released_specs.clone());
     released.sort_unstable();
     assert_eq!(released, [FORCED_START_CONTEXT, behavior]);
+    assert_eq!(
+        log(|log| log.abandoned_heaps.clone()),
+        [STARTS_AFTER_FORCE_MARK],
+        "the host frees the abandoned body's heap once, right after its park"
+    );
 }
 
 #[test]
@@ -5086,6 +5122,11 @@ fn force_survivors_from_carrier_zero(carriers: u32) -> Vec<String> {
     lab.settle_carriers();
     assert_eq!(lab.scheduler.process_metrics().incarnations, 0);
     assert_eq!(lab.scheduler.supervisor_state(root), Some(SupervisorState::Stopped));
+    assert_eq!(
+        log(|log| log.abandoned_heaps.clone()),
+        [PARKS_MARK],
+        "the forced cleanup's heap is freed once, on its home, right after its park"
+    );
     assert!(matches!(step(&mut lab), process_abi::RootStep::Finished));
     assert!(!lab.scheduler.force_survivors(), "nothing is left to move");
     lab.transcript()

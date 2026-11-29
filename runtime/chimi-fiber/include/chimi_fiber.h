@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CHIMI_FIBER_ABI_VERSION 35u
+#define CHIMI_FIBER_ABI_VERSION 36u
 #define CHIMI_FIBER_MIN_STACK_BYTES (32u * 1024u)
 #define CHIMI_FIBER_MAX_STACK_BYTES (8u * 1024u * 1024u)
 
@@ -702,6 +702,16 @@ typedef int64_t (*ChimiValueCopy)(void *context, int64_t value);
    runs under the same conditions as ChimiValueRelease. */
 typedef void (*ChimiTaskContextRelease)(void *context, void *task_context);
 
+/* Frees the heap of a fiber the scheduler abandons: one that parked again
+   while it was being forced or while its cancellation unwound. Such a fiber
+   can never run again, and destroying it would unwind through C, so the
+   scheduler forgets it with its stack. Called with `release_context` on the
+   fiber's own carrier thread, right after the resume in which it parked
+   again, before any other fiber runs on that thread, and at most once for
+   each fiber; the fiber's request is never served. The hook must not run code
+   on the fiber's stack. May be null, which leaves the heap to process exit. */
+typedef void (*ChimiAbandonedHeapRelease)(void *context);
+
 /* Called on a carrier thread other than the caller's, with `carrier_context`
    and the carrier's index (1 and up), before that carrier runs any fiber or
    any other hook; see ChimiSchedulerConfig.carriers. It runs outside the
@@ -790,6 +800,8 @@ typedef struct {
      ChimiCarrierEnter). May be null. */
   ChimiCarrierEnter carrier_enter;
   void *carrier_context;
+  /* Receives `release_context`; see ChimiAbandonedHeapRelease. */
+  ChimiAbandonedHeapRelease release_abandoned_heap;
 } ChimiSchedulerConfig;
 
 /* The arguments of chimi_scheduler_execute_with_config. The release hooks

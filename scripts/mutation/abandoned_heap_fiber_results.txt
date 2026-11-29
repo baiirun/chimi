@@ -1,0 +1,8 @@
+# mutation run at 93f07d8a5db5a3c9bec99392e32ea31f36c02f9a
+# abandoned_heap_fiber_mutations.py: 4 mutants against runtime/chimi-fiber
+BASELINE ok  [lib] (29s)
+KILLED       an abandoned fiber's heap is never freed [lib] (11s)
+KILLED       an abandoned fiber's heap is freed twice [lib] (11s)
+KILLED       an unwind that parks again keeps its heap [lib] (11s)
+KILLED       a forced body that parks again keeps its heap [lib] (9s)
+# result: every mutant killed

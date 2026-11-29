@@ -30,6 +30,7 @@ use super::layout::{
     FRAGMENT_ROOTS, HeapStatus, ListVector, MapNode, RuntimeFragment, RuntimeHeap, Value, ValueKind,
 };
 use super::list;
+use super::young;
 use crate::counted_handles::chimi_runtime_retain_counted_value;
 
 unsafe extern "C" {
@@ -696,5 +697,39 @@ pub unsafe fn heap_destroy(here: *mut Carrier, heap: *mut RuntimeHeap) {
         }
         libc::free(heap.cast());
         (*here).heap_totals.live_heaps = (*here).heap_totals.live_heaps.wrapping_sub(1);
+    }
+}
+
+/// Frees every allocation `heap` owns, as [`heap_destroy`] does, for a fiber
+/// that can never run again with regions still open: the scheduler
+/// abandoned it while it was parked. Each open region is closed from the
+/// innermost out, freeing what it holds instead of keeping its survivors, so
+/// the handles its values name are released too.
+///
+/// # Safety
+/// `here` is the running carrier, on the host stack; `heap` came from
+/// [`heap_create`], and nothing will reach it or run on its fiber again. Its
+/// fiber parked at a request, so no pass or copy is half done, and its
+/// regions' records are still readable on that fiber's stack.
+pub unsafe fn heap_abandon(here: *mut Carrier, heap: *mut RuntimeHeap) {
+    // SAFETY: the caller's contract; a region's chunk headers are all
+    // unmoved between passes, so each is freed once.
+    unsafe {
+        let mut scope = (*heap).innermost;
+        while !scope.is_null() {
+            young::flush_counts(here, scope);
+            young::reset_chunks(here, scope, false);
+            area_release_all(here, &raw mut (*scope).young);
+            area_release_all(here, &raw mut (*scope).survivors);
+            while !(*scope).adopted.is_null() {
+                let area = (*scope).adopted;
+                (*scope).adopted = (*area).next;
+                area_release_all(here, area);
+                area_free(here, area);
+            }
+            scope = (*scope).parent;
+        }
+        (*heap).innermost = ptr::null_mut();
+        heap_destroy(here, heap);
     }
 }

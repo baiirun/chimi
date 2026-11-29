@@ -429,6 +429,7 @@ fn abi_run(
         carriers,
         carrier_enter: Some(record_enter),
         carrier_context: ptr::without_provenance_mut(0xC0),
+        release_abandoned_heap: None,
     };
     ENTERED.lock().expect("entered").clear();
     // SAFETY: a valid config whose hooks and contexts outlive the call.

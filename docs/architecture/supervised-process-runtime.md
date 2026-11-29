@@ -274,7 +274,8 @@ moves only when nothing is runnable and no host operation is in flight, and
 then it jumps to the earliest timer. The real clock sleeps until that timer.
 Cleanup that finishes before its deadline never moves time. When the timer
 fires, the body's pending call gets a forced reply and the body runs to its
-end. A forced body that parks again is abandoned, not destroyed.
+end. A forced body that parks again is abandoned, not destroyed; its heap
+is freed at once (see below).
 
 | Rule | Test | Mutant |
 | --- | --- | --- |
@@ -317,7 +318,16 @@ in these steps:
 At the deadline the pending park gets a forced reply and the body's child
 tasks are cancelled; the body runs no more user code. A body whose cleanup
 parked is abandoned, never destroyed, because destroying a parked fiber
-unwinds through code that cannot unwind. A child task that defects during
+unwinds through code that cannot unwind. The scheduler first has the host
+free the abandoned fiber's heap (`ChimiAbandonedHeapRelease`, CHI-284),
+right after the park on that fiber's carrier, without running anything on
+its stack: every region it left open is closed from the innermost out,
+freeing what each holds, so the handles only its values name close then.
+The stack itself stays allocated until the program ends. A task whose
+cancellation unwind parks again is abandoned the same way. A task that
+overflows its stack still leaves its heap to the program's end: the overflow
+can interrupt a heap update halfway, and its regions' records were on the
+stack it lost (CHI-324). A child task that defects during
 the drain makes the end `defected`, inside the shutdown protocol.
 
 | Rule | Test | Mutant |

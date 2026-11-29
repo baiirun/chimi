@@ -1386,7 +1386,7 @@ _Static_assert(CHIMI_FIBER_CANCELLED == 3, "layout: CHIMI_FIBER_CANCELLED");
 _Static_assert(CHIMI_FIBER_DEFECTED == 4, "layout: CHIMI_FIBER_DEFECTED");
 _Static_assert(CHIMI_FIBER_PARKED == 1, "layout: CHIMI_FIBER_PARKED");
 _Static_assert(CHIMI_FIBER_STACK_OVERFLOW == 5, "layout: CHIMI_FIBER_STACK_OVERFLOW");
-_Static_assert(sizeof(ChimiSchedulerConfig) == 224, "layout: sizeof(ChimiSchedulerConfig)");
+_Static_assert(sizeof(ChimiSchedulerConfig) == 232, "layout: sizeof(ChimiSchedulerConfig)");
 _Static_assert(offsetof(ChimiSchedulerConfig, entry) == 0, "layout: offsetof(ChimiSchedulerConfig, entry)");
 _Static_assert(sizeof(((ChimiSchedulerConfig *)0)->entry) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->entry)");
 _Static_assert(offsetof(ChimiSchedulerConfig, context) == 8, "layout: offsetof(ChimiSchedulerConfig, context)");
@@ -1455,6 +1455,8 @@ _Static_assert(offsetof(ChimiSchedulerConfig, carrier_enter) == 208, "layout: of
 _Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_enter) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_enter)");
 _Static_assert(offsetof(ChimiSchedulerConfig, carrier_context) == 216, "layout: offsetof(ChimiSchedulerConfig, carrier_context)");
 _Static_assert(sizeof(((ChimiSchedulerConfig *)0)->carrier_context) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->carrier_context)");
+_Static_assert(offsetof(ChimiSchedulerConfig, release_abandoned_heap) == 224, "layout: offsetof(ChimiSchedulerConfig, release_abandoned_heap)");
+_Static_assert(sizeof(((ChimiSchedulerConfig *)0)->release_abandoned_heap) == 8, "layout: sizeof(((ChimiSchedulerConfig *)0)->release_abandoned_heap)");
 _Static_assert(CHIMI_SCHEDULER_CLOCK_REAL == 0, "layout: CHIMI_SCHEDULER_CLOCK_REAL");
 _Static_assert(CHIMI_SCHEDULER_CLOCK_VIRTUAL == 1, "layout: CHIMI_SCHEDULER_CLOCK_VIRTUAL");
 _Static_assert(sizeof(ChimiProgramHooks) == 8, "layout: sizeof(ChimiProgramHooks)");
@@ -2523,12 +2525,17 @@ _Static_assert(sizeof(((RuntimeFragment *)0)->roots) == 16, "layout: sizeof(((Ru
 /* Heaps, fragments and freeing a whole area are Rust (heap/fragment.rs). */
 RuntimeHeap *chimi_heap_create_v1(Carrier *here);
 void chimi_heap_destroy_v1(Carrier *here, RuntimeHeap *heap);
+void chimi_heap_abandon_v1(Carrier *here, RuntimeHeap *heap);
 /* A new, empty heap with a fresh owner id. */
 static RuntimeHeap *heap_create(void) { return chimi_heap_create_v1(carrier); }
 
 /* Requires: no region of `heap` is open. Frees every allocation the heap owns,
    adopted fragments included, without touching any other heap. */
 static void heap_destroy(RuntimeHeap *heap) { chimi_heap_destroy_v1(carrier, heap); }
+
+/* heap_destroy for a heap whose fiber was abandoned with regions still open,
+   innermost last: frees what each open region holds too. */
+static void heap_abandon(RuntimeHeap *heap) { chimi_heap_abandon_v1(carrier, heap); }
 
 static void *reallocate_bytes(void *value, size_t old_bytes, size_t new_bytes) {
   void *replacement = allocate(new_bytes, 1);

@@ -93,3 +93,13 @@ pub unsafe extern "C" fn chimi_heap_destroy_v1(here: *mut Carrier, heap: *mut Ru
     // SAFETY: the caller's contract.
     unsafe { fragment::heap_destroy(here, heap) }
 }
+
+/// [`fragment::heap_abandon`].
+///
+/// # Safety
+/// As for `heap_abandon`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimi_heap_abandon_v1(here: *mut Carrier, heap: *mut RuntimeHeap) {
+    // SAFETY: the caller's contract.
+    unsafe { fragment::heap_abandon(here, heap) }
+}

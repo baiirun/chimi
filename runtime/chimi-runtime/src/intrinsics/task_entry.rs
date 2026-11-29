@@ -319,6 +319,31 @@ pub unsafe extern "C" fn chimi_runtime_release_task_word_v1(_context: *mut c_voi
     }
 }
 
+/// Frees the heap of the fiber the scheduler abandons, which parked last on
+/// this carrier, and with it the handles its values name
+/// (`ChimiAbandonedHeapRelease`). Runs on the host stack right after that
+/// park, so the carrier still names the fiber's heap: `serve` leaves the
+/// carrier's fiber state as it was while the fiber parks. The root runs in
+/// the main heap, which the run keeps (`chimi_runtime_run_root_v1`).
+///
+/// # Safety
+/// Called by the scheduler as `ChimiAbandonedHeapRelease` says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimi_runtime_release_abandoned_heap_v1(_context: *mut c_void) {
+    let here = current_carrier();
+    // SAFETY: the caller's contract; a task or process entry's heap came
+    // from `heap_create` and is reached only through its fiber.
+    unsafe {
+        let heap = (*here).fiber.heap;
+        if heap.is_null() || heap == &raw mut chimi_runtime_main_heap {
+            return;
+        }
+        fragment::heap_abandon(here, heap);
+        (*here).fiber.heap = ptr::null_mut();
+        (*here).fiber.target = ptr::null_mut();
+    }
+}
+
 /// Frees a channel item's fragment.
 ///
 /// # Safety

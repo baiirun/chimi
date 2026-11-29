@@ -434,6 +434,7 @@ size_t chimi_fixture_process_layouts(size_t *out) {
       LAYOUT(ChimiSchedulerConfig, carriers),
       LAYOUT(ChimiSchedulerConfig, carrier_enter),
       LAYOUT(ChimiSchedulerConfig, carrier_context),
+      LAYOUT(ChimiSchedulerConfig, release_abandoned_heap),
       sizeof(ChimiInjectedSignal),
       LAYOUT(ChimiInjectedSignal, code),
       LAYOUT(ChimiInjectedSignal, at),
