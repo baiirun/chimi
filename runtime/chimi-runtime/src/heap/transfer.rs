@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 
 use super::layout::{Callable, Environment, MapNode, Value, ValueKind};
 use super::list;
+use crate::intrinsics::causes::stored_cause;
 
 unsafe extern "C" {
     /// Prints "Chimi runtime exhausted memory" and exits 70.
@@ -151,6 +152,8 @@ unsafe fn walk_value(transfer: *mut c_void, value: *mut Value, pending: &mut Pen
             }
             ValueKind::CONSTRUCTED => {
                 let constructed = (*payload).constructed;
+                // A stored Err keeps its cause past its own fields.
+                pending.push(Part::Value, stored_cause(value));
                 for index in (0..constructed.length as usize).rev() {
                     pending.push(Part::Value, (*constructed.fields.add(index)).value);
                 }

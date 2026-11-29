@@ -21,7 +21,7 @@ use super::capabilities;
 use super::task_entry;
 use super::message::Message;
 use super::standard::{defect, defect_with, failure, shape_defect, standard_value, success, void_value};
-use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled};
+use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled, cancelled_from};
 use crate::heap::allocator::current_carrier;
 use crate::heap::fragment;
 use crate::heap::layout::{
@@ -198,7 +198,7 @@ pub unsafe fn channel_operation(intrinsic: u32, arguments: &[*mut Value], call_n
                 match request.status {
                     Scheduler::RESPONSE_PENDING => continue,
                     Scheduler::RESPONSE_SUCCEEDED => return task_entry::task_reply(request.value),
-                    Scheduler::RESPONSE_CANCELLED => return cancelled(),
+                    Scheduler::RESPONSE_CANCELLED => return cancelled_from(request.value),
                     Scheduler::RESPONSE_DEFECTED if request.value > 0 => return task_entry::task_reply(request.value),
                     Scheduler::RESPONSE_STACK_OVERFLOW => return defect(c"Task stack overflow", node),
                     _ => return defect(c"Task.result scheduler request failed", node),

@@ -9,7 +9,7 @@ use core::ffi::c_char;
 use crate::decimal::Decimal;
 use crate::heap::layout::{Control, ControlKind, Field, MapNode, Node, Value, ValueKind};
 use crate::heap::{list, map};
-use crate::intrinsics::causes::{CANCELLATION_REASON, cause_has_detail, cause_text, control_cause};
+use crate::intrinsics::causes::{cancellation_reason, cause_has_detail, cause_text, control_cause};
 use crate::intrinsics::debug::render;
 use crate::intrinsics::random_host::chimi_runtime_random_read_v1;
 use crate::telemetry::Out;
@@ -295,7 +295,7 @@ pub unsafe extern "C" fn chimi_runtime_print_outcome_v1(output: *mut libc::FILE,
             }
             ControlKind::CANCEL => {
                 out.bytes(b"\"outcome\":\"cancellation\",\"reason\":");
-                out.json(CANCELLATION_REASON.to_bytes());
+                out.json(text_bytes(&*cancellation_reason(control_cause(control))));
             }
             _ => {}
         }

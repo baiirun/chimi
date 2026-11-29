@@ -15,6 +15,7 @@ use core::ffi::{c_char, c_void};
 use core::ptr;
 
 use super::capabilities::chimi_runtime_transfer_to_child_v1;
+use super::causes::{cause_without_values, control_with_cause};
 use super::standard::{defect, defect_with};
 use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled, chimi_runtime_invoke_v1, take_spans};
 use crate::heap::allocator::{carrier_count, chimi_runtime_main_heap, current_carrier};
@@ -42,29 +43,33 @@ unsafe extern "C" {
     fn chimi_scheduler_run(config: *const c_void) -> SchedulerOutcome;
 }
 
-/// The result of a fiber whose outcome is `control`, which lives on.
+/// The result of a fiber whose outcome is `control`, which lives on. A
+/// cancellation's word is the control only when it has a cause to keep.
 ///
 /// # Safety
 /// `control` is live.
 unsafe fn task_fiber_result(control: *mut Control) -> FiberResult {
     // SAFETY: the caller's contract.
-    let kind = unsafe { (*control).kind };
+    let (kind, cause) = unsafe { ((*control).kind, (*control).cause) };
     let word = control as i64;
     match kind {
-        ControlKind::CANCEL => FiberResult { state: FiberResult::CANCELLED, value: 0, defect_code: 0 },
+        ControlKind::CANCEL => {
+            FiberResult { state: FiberResult::CANCELLED, value: if cause.is_null() { 0 } else { word }, defect_code: 0 }
+        }
         ControlKind::DEFECT => FiberResult { state: FiberResult::DEFECTED, value: 0, defect_code: word },
         _ => FiberResult { state: FiberResult::SUCCEEDED, value: word, defect_code: 0 },
     }
 }
 
-/// A child's result: `control` copied into a fragment, as a tagged word.
+/// A child's result: `control` copied into a fragment, as a tagged word. A
+/// cancellation without a cause has nothing to copy.
 ///
 /// # Safety
 /// Runs on the child's fiber; `control` is live in its heap.
 unsafe fn child_task_result(control: *mut Control) -> FiberResult {
     // SAFETY: the caller's contract.
     unsafe {
-        if (*control).kind == ControlKind::CANCEL {
+        if (*control).kind == ControlKind::CANCEL && (*control).cause.is_null() {
             return task_fiber_result(control);
         }
         let mut control = control;
@@ -81,6 +86,8 @@ unsafe fn child_task_result(control: *mut Control) -> FiberResult {
         let word = result as i64 | CHILD_RESULT_TAG;
         if (*control).kind == ControlKind::DEFECT {
             FiberResult { state: FiberResult::DEFECTED, value: 0, defect_code: word }
+        } else if (*control).kind == ControlKind::CANCEL {
+            FiberResult { state: FiberResult::CANCELLED, value: word, defect_code: 0 }
         } else {
             FiberResult { state: FiberResult::SUCCEEDED, value: word, defect_code: 0 }
         }
@@ -154,10 +161,21 @@ pub unsafe extern "C" fn chimi_runtime_task_entry_v1(raw_context: *mut c_void) -
         // Only the parent can read the result (a task handle is
         // parent-local), so the result's exclusive capabilities become the
         // parent's before this task ends and its cleanup would abort them.
+        // A cause's payloads are values too: a failure kept as a suppressed
+        // cause or a link may hold a capability. A cancellation hands over
+        // only its reason and frames, since a task cancelled outright may
+        // not issue the requests a transfer needs.
         let kind = (*control).kind;
-        if (kind == ControlKind::SUCCESS || kind == ControlKind::FAILURE) && !(*control).value.is_null() {
+        if kind == ControlKind::CANCEL && !(*control).cause.is_null() {
+            control = control_with_cause(control, cause_without_values((*control).cause));
+        }
+        let roots = [(*control).value, (*control).cause];
+        if matches!(kind, ControlKind::SUCCESS | ControlKind::FAILURE) {
             let mut cancelled_meanwhile = false;
-            if !chimi_runtime_transfer_to_child_v1((*control).value, parent, &mut cancelled_meanwhile) {
+            let transferred = roots.iter().filter(|root| !root.is_null()).all(|&root| {
+                chimi_runtime_transfer_to_child_v1(root, parent, &mut cancelled_meanwhile)
+            });
+            if !transferred {
                 control = if cancelled_meanwhile {
                     cancelled()
                 } else {
@@ -245,6 +263,9 @@ unsafe fn root_control(runtime: *mut Runtime, outcome: &SchedulerOutcome) -> *mu
             return task_reply(outcome.value);
         }
         if state == FiberResult::CANCELLED {
+            if outcome.value != 0 && outcome.value & CHILD_RESULT_TAG == 0 {
+                return outcome.value as *mut Control;
+            }
             return cancelled();
         }
         // A positive code is a task's result word. A negative code is one the

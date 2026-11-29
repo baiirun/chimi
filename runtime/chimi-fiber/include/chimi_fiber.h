@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CHIMI_FIBER_ABI_VERSION 34u
+#define CHIMI_FIBER_ABI_VERSION 35u
 #define CHIMI_FIBER_MIN_STACK_BYTES (32u * 1024u)
 #define CHIMI_FIBER_MAX_STACK_BYTES (8u * 1024u * 1024u)
 
@@ -825,6 +825,26 @@ ChimiFiberCommand chimi_fiber_request(void *request, const ChimiRootFrame *roots
    cancellation a process body's receive returns once its drain is done, is
    not terminal. */
 uint32_t chimi_fiber_cancel_is_terminal(void);
+/* Read by the running fiber after a resume: why that resume cancelled it,
+   as a CHIMI_CANCEL_* code, or 0 when it was no cancellation or the reason
+   is unknown. When `inherited` is not NULL it gets the result word of the
+   child whose cancellation this one continues (a parent waiting in
+   CHIMI_REQUEST_TASK_RESULT on a child that ended cancelled), or 0; the word
+   stays the scheduler's, so the host copies what it needs. A
+   CHIMI_RESPONSE_CANCELLED reply to a task result, any or drain request
+   carries the child's word in `value` the same way. A
+   CHIMI_REQUEST_TASK_CANCEL names its reason in `value`:
+   CHIMI_CANCEL_DECIDED or CHIMI_CANCEL_OWNER_UNWOUND for a combinator
+   cancelling the children it has left, anything else Task.cancel. Cannot
+   park. */
+enum {
+  CHIMI_CANCEL_REQUESTED = 1,
+  CHIMI_CANCEL_DECIDED = 2,
+  CHIMI_CANCEL_TIMEOUT = 3,
+  CHIMI_CANCEL_OWNER_UNWOUND = 4,
+  CHIMI_CANCEL_SHUTDOWN = 5
+};
+uint32_t chimi_fiber_cancel_reason(int64_t *inherited);
 /* The process incarnation the running fiber's task runs, or 0 when it is not
    a process body. It reads only the fiber's resume state and cannot park. */
 uint64_t chimi_fiber_current_incarnation(void);

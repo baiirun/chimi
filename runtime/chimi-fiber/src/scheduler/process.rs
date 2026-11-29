@@ -2089,6 +2089,13 @@ impl Scheduler {
         let receiving = record.receiving;
         let nothing_accepted = record.mailbox.is_empty();
         let self_waiting = self.tasks_awaiting_own_shutdown(incarnation);
+        let shutdown = super::scope::CancelInfo {
+            reason: Some(super::CancelReason::Shutdown),
+            inherited: 0,
+        };
+        for waiting in self_waiting.iter().copied().chain([task]) {
+            self.note_cancel(waiting, shutdown);
+        }
         self.unroute(incarnation);
         self.kernel
             .incarnations

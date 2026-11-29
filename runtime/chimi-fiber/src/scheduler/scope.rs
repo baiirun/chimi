@@ -193,8 +193,39 @@ pub enum ScopeExit {
     Unknown,
 }
 
+/// Why a task or one of its scopes was cancelled (time-and-outcomes.md,
+/// "Defects, cancellation, and traces"). The runtime reads it after a
+/// cancelled resume ([`chimi_fiber_cancel_reason`]) and names it in the
+/// cancellation's cause. The discriminants are that call's codes; 0 is none.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CancelReason {
+    /// `Task.cancel` by the task's owner.
+    Requested = 1,
+    /// `Task.all` or `Task.race` decided its outcome and cancelled the rest.
+    Decided = 2,
+    /// The deadline of a `Task.timeout` or `Task.deadline` scope passed.
+    Timeout = 3,
+    /// The owner is ending, or left the scope the task was started in.
+    OwnerUnwound = 4,
+    /// A supervisor or a signal is shutting the task down.
+    Shutdown = 5,
+}
+
+/// What a cancelled resume tells the fiber about its cancellation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct CancelInfo {
+    pub(super) reason: Option<CancelReason>,
+    /// The result word of the child whose cancellation this one continues,
+    /// or 0: a parent waiting on a child that ended cancelled is cancelled
+    /// with the child's cancellation, frames and all. The word stays the
+    /// child's ([`Scheduler::release_task`] clears it here first).
+    pub(super) inherited: i64,
+}
+
 thread_local! {
     static RESUME_TERMINAL: Cell<bool> = const { Cell::new(false) };
+    static RESUME_CANCEL: Cell<CancelInfo> = const { Cell::new(CancelInfo { reason: None, inherited: 0 }) };
     static RESUME_SCOPE_PENDING: Cell<bool> = const { Cell::new(false) };
     static RESUME_POLLS: Cell<bool> = const { Cell::new(false) };
     static RESUME_INCARNATION: Cell<u64> = const { Cell::new(0) };
@@ -216,16 +247,20 @@ pub(super) struct ResumeContext {
     pub(super) polls: bool,
     /// The process incarnation the task runs, when it runs one.
     pub(super) incarnation: Option<IncarnationId>,
+    /// Why the task is cancelled, on a resume with the Cancel command.
+    pub(super) cancel: CancelInfo,
 }
 
 impl ResumeContext {
-    /// A task-level cancellation of a task running `incarnation`, if any.
-    pub(super) fn terminal(incarnation: Option<IncarnationId>) -> Self {
+    /// A task-level cancellation, for `cancel`, of a task running
+    /// `incarnation`, if any.
+    pub(super) fn terminal(incarnation: Option<IncarnationId>, cancel: CancelInfo) -> Self {
         Self {
             terminal: true,
             scope_pending: false,
             polls: false,
             incarnation,
+            cancel,
         }
     }
 }
@@ -236,6 +271,7 @@ pub(super) fn set_resume_context(context: ResumeContext) {
     RESUME_SCOPE_PENDING.with(|cell| cell.set(context.scope_pending));
     RESUME_POLLS.with(|cell| cell.set(context.polls));
     RESUME_INCARNATION.with(|cell| cell.set(context.incarnation.map_or(0, IncarnationId::get)));
+    RESUME_CANCEL.with(|cell| cell.set(context.cancel));
     DEFECT_MESSAGE.with(|cell| cell.borrow_mut().take());
 }
 
@@ -281,6 +317,23 @@ pub extern "C" fn chimi_fiber_current_incarnation() -> u64 {
 /// the fiber must unwind without issuing any request that can park.
 pub extern "C" fn chimi_fiber_cancel_is_terminal() -> u32 {
     u32::from(RESUME_TERMINAL.with(Cell::get))
+}
+
+#[unsafe(no_mangle)]
+/// Why the running fiber's latest resume cancelled it: a [`CancelReason`]
+/// code, or 0 when that resume was no cancellation or its reason is
+/// unknown. `*inherited` (when not null) gets the result word of the child
+/// whose cancellation this one continues, or 0. Reads only resume state.
+///
+/// # Safety
+/// `inherited` is null or writable.
+pub unsafe extern "C" fn chimi_fiber_cancel_reason(inherited: *mut i64) -> u32 {
+    let cancel = RESUME_CANCEL.with(Cell::get);
+    if !inherited.is_null() {
+        // SAFETY: the caller's contract.
+        unsafe { inherited.write(cancel.inherited) };
+    }
+    cancel.reason.map_or(0, |reason| reason as u32)
 }
 
 #[unsafe(no_mangle)]
@@ -475,7 +528,7 @@ impl Scheduler {
                 .expect("live child")
                 .started_in_scope = below;
             if below_fired {
-                self.cancel_task(child, TaskOutcome::Cancelled);
+                self.cancel_task_for(child, CancelReason::OwnerUnwound);
             }
         }
     }
@@ -624,13 +677,54 @@ impl Scheduler {
             if self.tasks.get(&child).is_some_and(|record| {
                 record.phase.is_live()
             }) {
-                self.cancel_task(child, TaskOutcome::Cancelled);
+                self.cancel_task_for(child, CancelReason::OwnerUnwound);
             }
         }
         // Root supervisors started in these scopes are stopped when the
         // task leaves the fired scope (`exit_scope`), after its releases
         // ran, not here: until the cancellation reaches a cancellation point
         // the task keeps running and may still use them (CHI-237).
+    }
+
+    /// Cancels `task` for `reason` (see [`Self::cancel_task`]).
+    pub(super) fn cancel_task_for(&mut self, task: TaskId, reason: CancelReason) {
+        self.note_cancel(
+            task,
+            CancelInfo {
+                reason: Some(reason),
+                inherited: 0,
+            },
+        );
+        self.cancel_task(task, TaskOutcome::Cancelled);
+    }
+
+    /// Records why `task` is being cancelled, unless a reason is already
+    /// recorded: the first one stands, as the first cancellation does.
+    pub(super) fn note_cancel(&mut self, task: TaskId, cancel: CancelInfo) {
+        if let Some(record) = self.tasks.get_mut(&task)
+            && record.phase.is_live()
+            && record.cancel.reason.is_none()
+            && record.cancel.inherited == 0
+        {
+            record.cancel = cancel;
+        }
+    }
+
+    /// What a resume with `command` tells `task` about its cancellation: a
+    /// delivered timeout scope's, or else the task's own.
+    pub(super) fn resume_cancel(&self, task: TaskId, command: ChimiFiberCommand) -> CancelInfo {
+        if command != ChimiFiberCommand::Cancel {
+            return CancelInfo::default();
+        }
+        let record = &self.tasks[&task];
+        let delivered = record.scopes.iter().rev().find(|entry| entry.state == ScopeState::Delivered);
+        match delivered {
+            Some(entry) if entry.kind == ScopeKind::Timeout => CancelInfo {
+                reason: Some(CancelReason::Timeout),
+                inherited: 0,
+            },
+            _ => record.cancel,
+        }
     }
 
     /// Cancels `task` with `outcome`. A task that holds a `Resource.scoped`
@@ -716,7 +810,7 @@ impl Scheduler {
         }
         let nested: Vec<ScopeId> = record.scopes[index..].iter().map(|entry| entry.id).collect();
         for child in self.scope_children(task, &nested) {
-            self.cancel_task(child, TaskOutcome::Cancelled);
+            self.cancel_task_for(child, CancelReason::OwnerUnwound);
         }
         // Its roots are stopped when the task leaves the scope (`exit_scope`).
         true

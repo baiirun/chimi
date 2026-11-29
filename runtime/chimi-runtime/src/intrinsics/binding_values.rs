@@ -327,5 +327,5 @@ pub unsafe extern "C" fn chimi_binding_defect(call: *mut BindingCall, message: *
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn chimi_binding_cancelled(_call: *mut BindingCall) -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }

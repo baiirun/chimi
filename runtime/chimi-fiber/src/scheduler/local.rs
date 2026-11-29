@@ -198,6 +198,7 @@ impl<'kernel> Local<'kernel> {
             scope_pending: false,
             polls: false,
             incarnation: record.process,
+            cancel: super::scope::CancelInfo::default(),
         };
         let fiber = record
             .fiber

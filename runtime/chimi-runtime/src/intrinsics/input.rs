@@ -327,7 +327,7 @@ unsafe fn line_callback(
 /// Runs on a fiber that may allocate.
 unsafe fn cancelled() -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }
 
 const SHAPE: &CStr = c"verified host function has invalid runtime arguments";

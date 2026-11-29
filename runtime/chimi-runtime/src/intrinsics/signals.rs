@@ -287,7 +287,7 @@ pub unsafe fn signal_operation(intrinsic: u32, arguments: &[*mut Value], call_no
             let mut request = SchedulerRequest::of(Scheduler::REQUEST_SIGNAL_WAIT);
             request.value = packed as i64;
             if scheduler::request(&mut request) {
-                return new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1);
+                return crate::eval::cancelled();
             }
             match request.status {
                 Scheduler::RESPONSE_OK => return success(integer_value(ValueKind::INTEGER, request.value)),

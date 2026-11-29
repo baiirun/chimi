@@ -58,8 +58,85 @@ const LINK_LIMIT: i64 = 64;
 pub(crate) const REASON_CLEANUP: i64 = 0;
 pub(crate) const REASON_SIBLING: i64 = 1;
 pub(crate) const REASON_DISPLACED: i64 = 2;
-/// A cancellation's reason, in its outcome record and its cause alike.
+/// The reason of a cancellation nothing else names: the runner's
+/// `--cancel`, which cancels the root before its first semantic operation.
 pub(crate) const CANCELLATION_REASON: &CStr = c"requested before the next semantic operation";
+
+/// The summary of a cancellation for a `chimi_fiber_cancel_reason` code
+/// (chimi_fiber.h `CHIMI_CANCEL_*`); 0 and unknown codes get the runner's.
+fn cancellation_summary(reason: u32) -> &'static [u8] {
+    match reason {
+        1 => b"requested by Task.cancel",
+        2 => b"requested by Task.all or Task.race once its outcome was decided",
+        3 => b"requested by a timeout",
+        4 => b"requested by its owner unwinding",
+        5 => b"requested by shutdown",
+        _ => CANCELLATION_REASON.to_bytes(),
+    }
+}
+
+/// A fresh cancellation cause for the scheduler's `reason` code.
+///
+/// # Safety
+/// Runs on a fiber that may allocate.
+pub unsafe fn cancellation_cause(reason: u32) -> *mut Value {
+    let summary = cancellation_summary(reason);
+    // SAFETY: the caller's contract.
+    unsafe { cause_new(CANCELLATION, text_value(summary.as_ptr().cast(), summary.len()), -1) }
+}
+
+/// The summary of a cancellation cause: its reason.
+///
+/// # Safety
+/// `cause` is a live cancellation Cause.
+pub unsafe fn cancellation_reason(cause: *const Value) -> *mut Value {
+    // SAFETY: the caller's contract.
+    unsafe { field(cause, Slot::PAYLOAD) }
+}
+
+/// `cause` without the parts that hold values: its suppressed causes and
+/// its link. What stays is text (the summary of a cancellation, the
+/// frames), which holds no capability.
+///
+/// # Safety
+/// Runs on a fiber that may allocate; `cause` is a live cancellation Cause.
+pub unsafe fn cause_without_values(cause: *const Value) -> *mut Value {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let copy = cause_copy(cause);
+        set(copy, Slot::SUPPRESSED, list_of(ptr::null(), 0));
+        set(copy, Slot::DROPPED_SUPPRESSED, int(0));
+        link(copy, ptr::null_mut());
+        set(copy, Slot::DROPPED_LINKS, int(0));
+        copy
+    }
+}
+
+/// The cause of the `Timeout.TimedOut(limit)` value `error` that the
+/// timeout scope at `node` made of the cancellation `cancel`: when the
+/// cancellation picked up context on its way out, the failure is caused by
+/// it, renamed for the scope's `limit` (a Duration's text). Otherwise null,
+/// for the failure's own fresh cause, so a plain timeout reports as before.
+///
+/// # Safety
+/// Runs on a fiber that may allocate; `cancel` is a live outcome and `error`
+/// a live value.
+pub unsafe fn timed_out_cause(cancel: *const Control, error: *mut Value, node: i64, limit: &[u8]) -> *mut Value {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let cancellation = (*cancel).cause;
+        if cancellation.is_null() || !cause_has_detail(cancellation) {
+            return ptr::null_mut();
+        }
+        let renamed = cause_copy(cancellation);
+        let mut summary = HeapText::new();
+        summary.push_bytes(b"requested by a timeout of ");
+        summary.push_bytes(limit);
+        set(renamed, Slot::PAYLOAD, text_value(summary.data().cast(), summary.len()));
+        let fresh = cause_new(EXPECTED_FAILURE, error, node);
+        linked(fresh, renamed)
+    }
+}
 
 /// The name of the hidden field after a stored Err's own fields that holds
 /// its cause, recognised by its address. Equality, order, rendering and
@@ -165,10 +242,7 @@ pub unsafe fn control_cause(control: *const Control) -> *mut Value {
                 let message = crate::defect_message::bytes((*control).message);
                 cause_new(DEFECT, text_value(message.as_ptr().cast(), message.len()), (*control).node)
             }
-            ControlKind::CANCEL => {
-                let reason = CANCELLATION_REASON.to_bytes();
-                cause_new(CANCELLATION, text_value(reason.as_ptr().cast(), reason.len()), -1)
-            }
+            ControlKind::CANCEL => cancellation_cause(0),
             _ => ptr::null_mut(),
         }
     }
