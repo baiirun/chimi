@@ -358,6 +358,11 @@ Each step is one or more PRs. The size and speed gates hold for every step.
    goes in the table above as the reason that code stays C.
 6. **Delete `runtime.c`.** `runtime.h` becomes the generated or hand-kept C
    view of the Rust ABI that the code generator targets.
+   First PR: the shared heap globals (main heap, static area, profile
+   rows, process footprints) are Rust statics. The carrier thread-local
+   stays C, in a file of its own: stable `no_std` Rust has no
+   `#[thread_local]`, and every allocation reads it; it can move once that
+   is stable.
 
 Gates for every step: the stripped size of a program without concurrency
 (345 KB today) grows by at most 50 KB over the step-1 baseline; `loop-bind`,

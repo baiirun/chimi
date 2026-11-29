@@ -13,3 +13,16 @@ SURVIVED     the stack array holds one subject fewer than the bound [language --
 BASELINE ok  [language -- a_match_reads_every_one] (52s)
 KILLED       the stack array holds one subject fewer than the bound [language -- a_match_reads_every_one] (53s)
 # result: every mutant killed
+
+# mutation run at 27f02a31639e5035ccbed2049e67896f1c72efad
+# native_allocation_mutations.py: 2 mutants against compiler/chimi
+BASELINE ok  [language -- booleans_stay_booleans] (159s)
+SURVIVED     shared values live in the current area [language -- booleans_stay_booleans] (58s)
+TIMEOUT      True and False share one value [language -- booleans_stay_booleans] (656s)
+# result: FAILED (see SURVIVED/NO-TESTS/STALE/BASELINE)
+# "shared values live in the current area" is equivalent since PR 302/303:
+# startup makes Void, False and True (chimi_runtime_decode_constants_v1) before
+# any scope exists, so without the switch they land in the main heap's base
+# area, which nothing collects; lazily made values (the case this mutant was
+# written for) no longer happen. TIMEOUT: with True made false, loops on True
+# never end.

@@ -13,13 +13,9 @@ use core::mem::{MaybeUninit, size_of};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
-use crate::heap::allocator::seed_process_footprint;
-use crate::heap::layout::{Carrier, RuntimeHeap};
+use crate::heap::allocator::{chimi_runtime_main_heap, seed_process_footprint};
+use crate::heap::layout::Carrier;
 use crate::process_end::chimi_runtime_exhausted_memory;
-
-unsafe extern "C" {
-    static mut chimi_runtime_main_heap: RuntimeHeap;
-}
 
 /// How the carriers run ([`chimi_runtime_carrier_mode`]): one carrier runs
 /// every fiber, so its own counts are the process's.
