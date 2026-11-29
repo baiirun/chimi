@@ -1,6 +1,6 @@
 """Mutants of std/map and std/set: the native tree in
 runtime/chimi-runtime/src/heap/map.rs and its intrinsics, the interpreter's
-tree in src/execution.rs and src/execution/map_operations.rs, the Chimi
+tree in src/execution.rs, the Chimi
 wrappers in std/map.chimi, and the key requirements in src/operations.rs.
 The two backends are mutated separately because std_modules compares both
 against the same expected files.
@@ -21,7 +21,6 @@ CRATE = "compiler/chimi"
 TREE = "../../runtime/chimi-runtime/src/heap/map.rs"
 COLLECTIONS = "../../runtime/chimi-runtime/src/intrinsics/collections.rs"
 EXECUTION = "src/execution.rs"
-OPERATIONS = "src/execution/map_operations.rs"
 DEBUG = "src/execution/debug.rs"
 REGISTRY = "src/operations.rs"
 MAP = "std/map.chimi"
@@ -62,6 +61,33 @@ MUTATIONS = [
     native_tree("native map remove_least skips rebalancing", [(
         "        let left = remove_least((*node).left, least);\n        balance(self::node((*node).key, (*node).value, left, (*node).right))",
         "        let left = remove_least((*node).left, least);\n        self::node((*node).key, (*node).value, left, (*node).right)")]),
+    native_tree("native map put skips rebalancing on the left", [(
+        "            return balance(self::node((*node).key, (*node).value, left, (*node).right));",
+        "            return self::node((*node).key, (*node).value, left, (*node).right);")]),
+    native_tree("native map put skips rebalancing on the right", [(
+        "        let right = put((*node).right, key, value);\n        balance(self::node((*node).key, (*node).value, (*node).left, right))",
+        "        let right = put((*node).right, key, value);\n        self::node((*node).key, (*node).value, (*node).left, right)")]),
+    native_tree("native map balance never double-rotates a left-heavy node", [(
+        "            let node = if height((*left).right) > height((*left).left) {",
+        "            let node = if false {")]),
+    native_tree("native map balance never double-rotates a right-heavy node", [(
+        "            let node = if height((*right).left) > height((*right).right) {",
+        "            let node = if false {")]),
+    native_tree("native map balance tolerates a difference of two", [(
+        "        if difference > 1 {",
+        "        if difference > 2 {")]),
+    interpreter_tree("interpreter map put skips rebalancing", [(
+        "    };\n    map_balance(updated)\n}",
+        "    };\n    updated\n}")]),
+    interpreter_tree("interpreter map balance never double-rotates a left-heavy node", [(
+        "        if map_height(&left.left) < map_height(&left.right) {",
+        "        if false {")]),
+    interpreter_tree("interpreter map balance never double-rotates a right-heavy node", [(
+        "        if map_height(&right.right) < map_height(&right.left) {",
+        "        if false {")]),
+    interpreter_tree("interpreter map balance tolerates a difference of two", [(
+        "    if balance < -1 {",
+        "    if balance < -2 {")]),
     interpreter_tree("interpreter map remove skips rebalancing", [(
         "        Some(Some(map_balance(map_node(\n            node.key.clone(),\n            node.value.clone(),\n            left,\n            right,\n        ))))",
         "        Some(Some(map_node(\n            node.key.clone(),\n            node.value.clone(),\n            left,\n            right,\n        )))")]),

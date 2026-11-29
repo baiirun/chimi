@@ -3384,7 +3384,7 @@ mod tests {
     /// every other key leaves a path as long as the old height unless removal
     /// rebalances. Each order of removal reaches the rebalancing on one side of
     /// the descent. `tests/fixtures/native-map-runtime.c` is the same check of
-    /// `runtime.c`.
+    /// the native tree.
     #[test]
     fn removals_that_keep_one_path_keep_map_height_logarithmic() {
         const COUNT: i64 = 4_096;
