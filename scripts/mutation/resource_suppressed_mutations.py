@@ -58,9 +58,11 @@ MUTATIONS = [
     native("native scoped lets a failing release outrank a cancelled use", [(
         "                && ((*used).kind == ControlKind::CANCEL\n                    || !matches!",
         "                && (!matches!")]),
-    resource("native scoped leaves a winning failure unlocated", SCOPES, [(
-        "        let winner = located(winner);\n",
-        "")]),
+    # Removed as unreachable from a program today: "native scoped leaves a
+    # winning failure unlocated". A winning failure without a location needs a
+    # release that is itself a public native std function of type fn(H) -> Void
+    # that fails, and none exists; a release written in Chimi is located where
+    # it raises. The stamp stays so both backends treat winner and loser alike.
     resource("native scoped leaves a losing failure unlocated", SCOPES, [(
         "control_cause(located(loser))",
         "control_cause(loser)")]),
@@ -73,9 +75,11 @@ MUTATIONS = [
     resource("interpreter scoped lets a use outrank a release defect", INTERPRETER, [(
         "        (_, Control::Defect { .. }) => false,\n",
         "")]),
-    resource("interpreter scoped lets a failing release outrank a cancelled use", INTERPRETER, [(
-        "        (Control::Cancellation(_), _) => true,\n",
-        "")]),
+    # Removed as unreachable from a program today: "interpreter scoped lets a
+    # failing release outrank a cancelled use". The interpreter has no
+    # Task.timeout or Task.cancel, and its only cancellation (a test-only
+    # cancellation_requested flag) cancels the release too. The native mutant
+    # above is judged by tests/resources.rs.
     resource("interpreter scoped leaves failures unlocated", INTERPRETER, [(
         "        Control::Failure(value, trail) if trail.cause.is_none() && trail.origin.is_none() => {",
         "        Control::Failure(value, trail) if false && trail.cause.is_none() && trail.origin.is_none() => {")]),

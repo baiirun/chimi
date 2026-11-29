@@ -181,6 +181,9 @@ with that call's span.
 | A defect in `release` replaces a use failure | `std-tests/resource/release_defect_replaces_failure.chimi` |
 | A replaced use failure is a `Displaced` suppressed cause; a replaced success leaves none | `std-tests/resource/losing_outcome_is_suppressed.chimi` (both backends) |
 | A release failure that loses to a use defect is a `Cleanup` suppressed cause in the root report | `std-tests/resource/use_defect_keeps_release_failure.chimi` (both backends) |
+| A release defect displaces a use failure, which keeps its location as a `Displaced` suppressed cause | `std-tests/resource/release_defect_displaces_use_failure.chimi` (both backends) |
+| A failure raised inside std code and displaced by a release failure is located at the `Resource.scoped` call | `std-tests/resource/release_failure_displaces_std_failure.chimi` (both backends) |
+| A use cancelled by `Task.timeout` outranks its failing release, and the timeout's outcome is what the caller sees | `tests/resources.rs` `a_timed_out_use_outranks_a_failing_release` (native) |
 | Release runs masked after a timeout fires in use | `tests/resources.rs` `release_runs_masked_after_a_timeout_fires_in_use` |
 | `Task.cancel` runs the release of a parked task | `task_cancel_runs_the_release_of_a_task_parked_in_use` |
 | Cancel during a release waits for it | `cancel_while_masked_waits_for_the_release` |

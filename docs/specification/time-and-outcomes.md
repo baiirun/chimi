@@ -825,13 +825,13 @@ enum Suppression {
 }
 ```
 
-`Cleanup` is a failure or cancellation during unwinding or resource cleanup,
-as when a `Resource.scoped` release fails after its use defected. `Sibling` is a
-concurrent child's failure that lost to the primary. `Displaced` is a failure
-or cancellation that a later failure replaced, as when a release failure
-replaces the failure its use ended with. A success that a failure replaces
-leaves no suppressed cause, since a cause describes an outcome that did not
-succeed.
+`Cleanup` is a failure, cancellation or defect during unwinding or resource
+cleanup that lost to the outcome being unwound, as when a `Resource.scoped`
+release fails after its use defected. `Sibling` is a concurrent child's failure
+that lost to the primary. `Displaced` is a failure, cancellation or defect that
+a later outcome which did not succeed replaced, as when a release failure
+replaces the failure its use ended with. A success that is replaced leaves no
+suppressed cause, since a cause describes an outcome that did not succeed.
 
 A cause is not part of any failure value. Matching, equality, hashing,
 ordering, failure rows, and selective recovery MUST ignore it. Code can read

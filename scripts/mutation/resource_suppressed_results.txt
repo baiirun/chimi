@@ -1,12 +1,21 @@
-# mutation run at fa217fc8f01a5600b970f936ea33dee3d53a3dc4
-# resource_suppressed_mutations.py: 8 mutants against compiler/chimi
-BASELINE ok  [std_modules -- standard_] (195s)
-KILLED       native scoped keeps no losing outcome [std_modules -- standard_] (78s)
-KILLED       native scoped marks a replaced use as cleanup [std_modules -- standard_] (77s)
-KILLED       native scoped marks a losing release as displaced [std_modules -- standard_] (77s)
-KILLED       native scoped keeps a losing success [std_modules -- standard_] (71s)
-KILLED       native suppressed cause keeps no reason [std_modules -- standard_] (69s)
-KILLED       interpreter scoped keeps no losing outcome [std_modules -- standard_] (97s)
-KILLED       interpreter scoped marks a replaced use as cleanup [std_modules -- standard_] (51s)
-KILLED       interpreter scoped marks a losing release as displaced [std_modules -- standard_] (22s)
+# mutation run at bba623baf4080595063289f12dc829602d7bf854
+# resource_suppressed_mutations.py: 16 mutants (two survivors removed as unreachable; see the file) against compiler/chimi
+BASELINE ok  [std_modules -- standard_] (81s)
+BASELINE ok  [resources -- a_timed_out_use_outranks_a_failing_release] (2s)
+KILLED       native scoped keeps no losing outcome [std_modules -- standard_] (68s)
+KILLED       native scoped marks a replaced use as cleanup [std_modules -- standard_] (69s)
+KILLED       native scoped marks a losing release as displaced [std_modules -- standard_] (68s)
+KILLED       native scoped keeps a losing success [std_modules -- standard_] (69s)
+KILLED       native suppressed cause keeps no reason [std_modules -- standard_] (70s)
+KILLED       interpreter scoped keeps no losing outcome [std_modules -- standard_] (98s)
+KILLED       interpreter scoped marks a replaced use as cleanup [std_modules -- standard_] (54s)
+KILLED       interpreter scoped marks a losing release as displaced [std_modules -- standard_] (27s)
+KILLED       native scoped lets a failing release outrank a use defect [std_modules -- standard_] (78s)
+KILLED       native scoped lets a use outrank a release defect [std_modules -- standard_] (76s)
+KILLED       native scoped lets a failing release outrank a cancelled use [resources -- a_timed_out_use_outranks_a_failing_release] (68s)
+KILLED       native scoped leaves a losing failure unlocated [std_modules -- standard_] (73s)
+KILLED       native suppressed cause swaps the winner and the loser [std_modules -- standard_] (75s)
+KILLED       interpreter scoped lets a failing release outrank a use defect [std_modules -- standard_] (72s)
+KILLED       interpreter scoped lets a use outrank a release defect [std_modules -- standard_] (23s)
+KILLED       interpreter scoped leaves failures unlocated [std_modules -- standard_] (31s)
 # result: every mutant killed
