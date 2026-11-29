@@ -983,8 +983,8 @@ mod tests {
         let cases = [
             ("not JSON", "{".to_owned()),
             (
-                "foreign schema",
-                started(1, 0).replace("chimi.runtime.v2", "chimi.runtime.v0"),
+                "the previous schema",
+                started(1, 0).replace("chimi.runtime.v2", "chimi.runtime.v1"),
             ),
             (
                 "repeated sequence",
