@@ -3219,7 +3219,7 @@ fn native_chimi_code_classifies_and_aggregates_trace_records() {
         ),
         (
             "schema",
-            "{\"schema\":\"other.v1\",\"outcome\":\"success\"}\n",
+            "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\"}\n",
             "\"type\":\"TraceError\",\"variant\":\"InvalidSchema\",\"fields\":{\"line\":1}",
         ),
         (

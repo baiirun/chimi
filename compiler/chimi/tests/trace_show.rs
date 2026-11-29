@@ -198,7 +198,7 @@ fn a_record_that_is_not_runtime_telemetry_is_an_error() {
     let trace = directory.join("trace.jsonl");
     std::fs::write(
         &trace,
-        format!("{SCHEDULER}{{\"schema\":\"chimi.build.v1\"}}\n"),
+        format!("{SCHEDULER}{{\"schema\":\"chimi.runtime.v1\"}}\n"),
     )
     .unwrap();
 

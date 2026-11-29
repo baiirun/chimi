@@ -41,7 +41,7 @@ rotation, sampling, and durability are not part of this slice.
   map whose keys are not Text became a list of `[key, value]` pairs instead
   of an object keyed by each key's JSON text, which doubled in size with
   each level of nesting (CHI-177, CHI-212). Readers MUST refuse any other
-  schema identity, v1 included, naming it.
+  schema identity, v1 included.
 - Event order, identifiers, attributes, and terminal semantics MUST match the
   Rust execution oracle for the selected trace mode.
 - Runner configuration and sink-open failures happen before application
@@ -255,8 +255,7 @@ fingerprint.
   that fingerprint: a file built alone is the module `main`, and the same
   file in a directory is named after the file.
 - The field is additive, so it did not rename the schema, and a reader
-  MUST accept a `computation_started` without it, as traces written before
-  it have none.
+  MUST still accept a `computation_started` without it.
 - The native runtime writes the list from the program data the build
   embeds (`CHIMI_TRACE_MODULES`), so writing it costs one string per run.
 
@@ -289,7 +288,7 @@ a `caused_by` link, or a suppressed cause (time-and-outcomes.md, "Failure
 context"); otherwise the field is absent.
 
 The remaining event and outcome fields retain the executable-kernel contract.
-Adding a field is backward compatible within version 1 only when consumers can
+Adding a field is backward compatible within a schema version only when consumers can
 ignore it without changing record meaning. Removing, renaming, or changing the
 meaning or type of a field requires a new schema identity.
 
