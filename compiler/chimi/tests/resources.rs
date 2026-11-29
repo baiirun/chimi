@@ -153,6 +153,43 @@ pub fn main() -> Int {
     assert_eq!(result.outcome, success("6130"), "{}", result.outcome);
 }
 
+// A child a release starts outlives the masked release, then moves down to
+// the timeout scope whose cancellation was already delivered, and is
+// cancelled there, so leaving the timeout does not wait out its 100 s sleep.
+// Rejects a delivered scope that no longer counts as fired.
+#[test]
+fn a_release_child_moved_under_a_delivered_timeout_is_cancelled() {
+    let result = run_virtual(
+        "a_release_child_moved_under_a_delivered_timeout_is_cancelled",
+        r#"fn operation() -> Int {
+  Resource.scoped(
+    fn() { 1 },
+    fn(_held) {
+      let _child = Task.start(fn() -> Int {
+        Clock.sleep(Duration.seconds(100))
+        1
+      })
+      Void
+    },
+    fn(held) {
+      Clock.sleep(Duration.seconds(10))
+      held
+    },
+  )
+}
+
+pub fn main() -> Int {
+  let start = Clock.now()
+  case operation |> Task.timeout(Duration.seconds(1)) {
+    Success(value) -> value
+    Failure(Timeout.TimedOut(_limit)) -> Duration.to_seconds(Clock.since(start))
+  }
+}
+"#,
+    );
+    assert_eq!(result.outcome, success("1"), "{}", result.outcome);
+}
+
 // Rejects a `Task.cancel` that tears the fiber down without its release, or interrupts the release's own park (logged 4 at 3 s).
 #[test]
 fn task_cancel_runs_the_release_of_a_task_parked_in_use() {

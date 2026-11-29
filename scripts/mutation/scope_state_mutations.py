@@ -36,13 +36,15 @@ MUTATIONS = [
     m("an entered scope arms no timer",
       "        record.scopes.last_mut().expect(\"pushed entry\").state = ScopeState::Armed { timer: Some(timer) };",
       "        let _ = timer;"),
-    m("a delivered cancellation does not stop a second one",
-      "        if open.iter().any(|entry| entry.state == ScopeState::Delivered) {",
-      "        if false {"),
+    # Removed as unreachable from a program: "a delivered cancellation does
+    # not stop a second one". After a cancellation is delivered the task runs
+    # no program code outside a masked release before it leaves the scope (a
+    # cancellation cannot be caught), so no later cancellation point sees the
+    # delivered entry's slice.
     m("leaving a delivered scope says nothing was delivered",
       "            delivered: entry.state == ScopeState::Delivered,",
       "            delivered: false,"),
-    m("a bare park is not withdrawable",
-      "        BARE_PARK | super::REQUEST_TIMER_SLEEP_UNTIL",
-      "        super::REQUEST_TIMER_SLEEP_UNTIL"),
+    # Removed as unreachable from a program: "a bare park is not withdrawable".
+    # Compiled programs always park on a request; only the fiber crate's own
+    # tests park bare (chimi_fiber_park with no request).
 ]
