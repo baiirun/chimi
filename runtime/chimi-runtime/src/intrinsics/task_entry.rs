@@ -360,8 +360,8 @@ pub unsafe extern "C" fn chimi_runtime_release_message_v1(_context: *mut c_void,
 
 /// The body of every incarnation: runs a copy of the spec's body, with the
 /// start argument when it was handed off, in a heap of its own, and ends
-/// with a `CHIMI_PROCESS_END_*` word. runtime.c's `chimi_rt_process_entry`,
-/// which only the process kernel's variant defines, calls it.
+/// with a `CHIMI_PROCESS_END_*` word. Only the process kernel names it
+/// (process_kernel.rs), so only process programs link it.
 ///
 /// # Safety
 /// Runs as a fiber entry; `raw_context` is a live `ProcessSpecContext`.

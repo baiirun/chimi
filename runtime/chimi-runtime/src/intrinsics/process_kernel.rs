@@ -6,10 +6,12 @@
 //! and `wait`. The supervisor starts are in `process_starts.rs`.
 //!
 //! Only process programs link the process kernel (pay-for-play, lab
-//! scenario MF06), so nothing the evaluator always links calls this file:
-//! `runtime.c`'s kernel, which only the runtime variant built with
-//! `CHIMI_PROCESS_KERNEL` holds, calls [`chimi_runtime_process_kernel_v1`],
-//! and the linker drops this code from every other program.
+//! scenario MF06), so nothing the evaluator always links names this file:
+//! a process program's data names [`chimi_runtime_process_kernel_v1`] and
+//! the kernel's scheduler hooks in `CHIMI_PROCESS_KERNEL_TABLE`, the
+//! evaluator calls the kernel through that table ([`kernel_operation`]),
+//! and the linker drops this code from every other program, whose table is
+//! empty.
 
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
@@ -25,11 +27,62 @@ use crate::eval::cancelled;
 use crate::heap::allocator::current_carrier;
 use crate::heap::fragment;
 use crate::heap::layout::{
-    ADDRESS_TEST, Control, Environment, FRAGMENT_ROOTS, Intrinsic, MessageCapabilities, ProcessRequest, Runtime,
-    RuntimeFragment, Scheduler, StandardConstructor, Trace, Value, ValueKind,
+    ADDRESS_TEST, Control, Environment, FRAGMENT_ROOTS, Intrinsic, MessageCapabilities, ProcessKernelTable,
+    ProcessRequest, Runtime, RuntimeFragment, Scheduler, StandardConstructor, Trace, Value, ValueKind,
 };
 use crate::heap::values::{integer_value, new_value};
 use crate::scheduler::process_request;
+use super::task_entry::chimi_runtime_process_entry_v1;
+
+unsafe extern "C" {
+    /// The program's process kernel table (program data).
+    static CHIMI_PROCESS_KERNEL_TABLE: ProcessKernelTable;
+}
+
+/// The program's process kernel table.
+pub fn kernel_table() -> &'static ProcessKernelTable {
+    // SAFETY: program data, constant for the run.
+    unsafe { &CHIMI_PROCESS_KERNEL_TABLE }
+}
+
+/// Whether the program links the process kernel.
+pub fn links_kernel() -> bool {
+    !kernel_table().operation.is_null()
+}
+
+/// [`chimi_runtime_process_kernel_v1`]'s type.
+type KernelOperation =
+    unsafe extern "C" fn(*mut Runtime, u32, *mut *mut Value, u32, u64, u32, *mut Environment) -> *mut Control;
+
+/// A std/process or std/supervisor intrinsic, served through the program's
+/// process kernel table; a defect for any other intrinsic, or in a program
+/// that does not link the kernel (the compiler links it into every program
+/// that reaches one).
+///
+/// # Safety
+/// As for [`process_kernel_operation`]; `values` holds `count` live values.
+pub(crate) unsafe fn kernel_operation(
+    call: ClockCall,
+    intrinsic: u32,
+    values: *mut *mut Value,
+    count: u32,
+) -> *mut Control {
+    if !(Intrinsic::PROCESS_SPEC..=Intrinsic::SUPERVISOR_WAIT).contains(&intrinsic) {
+        // SAFETY: the caller's contract.
+        return unsafe { defect(c"unknown standard intrinsic", i64::from(call.call_node)) };
+    }
+    let operation = kernel_table().operation;
+    if operation.is_null() {
+        // SAFETY: the caller's contract.
+        return unsafe { defect(c"this runtime was built without the supervised process runtime", i64::from(call.call_node)) };
+    }
+    // SAFETY: a non-null operation is chimi_runtime_process_kernel_v1, and
+    // the caller's contract is its contract.
+    unsafe {
+        let operation: KernelOperation = core::mem::transmute(operation);
+        operation(call.runtime, intrinsic, values, count, call.span, call.call_node, call.environment)
+    }
+}
 
 /// A direct process address.
 ///
@@ -397,8 +450,9 @@ unsafe fn process_kernel_operation(
     }
 }
 
-/// [`process_kernel_operation`], for `runtime.c`'s kernel. `process_entry`
-/// is `chimi_rt_process_entry`, which only that runtime variant defines.
+/// [`process_kernel_operation`], which a process program's data names in
+/// its process kernel table; every incarnation runs
+/// `chimi_runtime_process_entry_v1`.
 ///
 /// # Safety
 /// As for [`process_kernel_operation`]; `values` holds `count` live values.
@@ -411,8 +465,8 @@ pub unsafe extern "C" fn chimi_runtime_process_kernel_v1(
     span: u64,
     call_node: u32,
     environment: *mut Environment,
-    process_entry: *const c_void,
 ) -> *mut Control {
+    let process_entry = chimi_runtime_process_entry_v1 as *const c_void;
     // SAFETY: the caller's contract.
     unsafe {
         let call = ClockCall { runtime, span, call_node, environment };

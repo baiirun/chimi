@@ -1,7 +1,7 @@
-//! Which side serves a call to an intrinsic: the families that have moved
-//! to Rust are called here, straight from the evaluator, and the rest
-//! (the process kernel) go to `runtime.c`'s
-//! `chimi_runtime_invoke_native_v1`.
+//! Which family serves a call to an intrinsic, straight from the
+//! evaluator. The process kernel is reached through the program's process
+//! kernel table, so only process programs link it
+//! (process_kernel.rs, `kernel_operation`).
 //!
 //! The ranges are the `CHIMI_INTRINSIC_*` order of runtime.h, which keeps
 //! each family contiguous; heap/layout.rs pins every bound.
@@ -25,6 +25,7 @@ use super::host::host_operation;
 use super::input::process_utf8_lines;
 use super::json::json_operation;
 use super::metrics_host::metrics_operation;
+use super::process_kernel::kernel_operation;
 use super::processes::process_data_operation;
 use super::random_host::random_host;
 use super::scopes::{ScopeCall, capture_defect, cause_context, resource_scoped};
@@ -35,20 +36,6 @@ use super::tasks::{TaskCall, task_operation};
 use super::test_log::test_log_operation;
 use super::waits::wait_operation;
 use crate::heap::layout::{Callable, CallableKind, Control, Core, Environment, Intrinsic, Runtime, Value};
-
-unsafe extern "C" {
-    /// `invoke` for an intrinsic `runtime.c` serves, a host function or a C
-    /// binding.
-    fn chimi_runtime_invoke_native_v1(
-        runtime: *mut Runtime,
-        callable: *mut Callable,
-        arguments: *mut *mut Value,
-        argument_count: u32,
-        span: u64,
-        call_node: u32,
-        environment: *mut Environment,
-    ) -> *mut Control;
-}
 
 /// The intrinsics over single values (intrinsics/scalars.rs).
 fn is_scalar(intrinsic: u32) -> bool {
@@ -119,7 +106,7 @@ pub unsafe fn invoke_native(
                     _ => defect(c"unknown host function", i64::from(call_node)),
                 };
             }
-            return chimi_runtime_invoke_native_v1(runtime, callable, values, count, span, call_node, environment);
+            return defect(c"unknown host function", i64::from(call_node));
         }
         let intrinsic = (*callable).intrinsic;
         let call = || Call { runtime: runtime.cast::<c_void>(), span, call_node, environment };
@@ -191,7 +178,7 @@ pub unsafe fn invoke_native(
                 core_operation(intrinsic, arguments(values, count), call_node)
             }
             _ if is_scalar(intrinsic) => scalar_operation(intrinsic, arguments(values, count), call_node),
-            _ => chimi_runtime_invoke_native_v1(runtime, callable, values, count, span, call_node, environment),
+            _ => kernel_operation(ClockCall { runtime, span, call_node, environment }, intrinsic, values, count),
         }
     }
 }

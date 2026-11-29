@@ -13,13 +13,14 @@ use alloc::vec::Vec;
 use core::ffi::CStr;
 
 use super::channels::channel_operation;
+use super::process_kernel::kernel_operation;
 use super::clocks::{ClockCall, clock_host_value, execution_now, overflow_defect};
 use super::standard::{defect, shape_defect, success, void_value};
 use super::tasks::{TaskCall, start, task_value};
 use crate::eval::{cancelled, select_value};
 use crate::heap::layout::{
-    AllocationKind, Callable, CallableKind, Control, ControlKind, Core, Environment, Field, Intrinsic, Runtime,
-    Scheduler, SchedulerRequest, SelectSource, Value, ValueKind,
+    AllocationKind, Callable, CallableKind, Control, ControlKind, Core, Field, Intrinsic, Scheduler,
+    SchedulerRequest, SelectSource, Value, ValueKind,
 };
 use crate::heap::list;
 use crate::heap::values::{allocate_kind, integer_value, new_environment, new_value};
@@ -27,14 +28,6 @@ use crate::scheduler::{self, cancel_is_terminal};
 
 unsafe extern "C" {
     static CHIMI_CLOCK_REQUIREMENT_SLOT: u32;
-    /// `Process.receive` on the calling process body's inbox.
-    fn chimi_runtime_process_receive_v1(
-        runtime: *mut Runtime,
-        inbox: *mut Value,
-        span: u64,
-        call_node: u32,
-        environment: *mut Environment,
-    ) -> *mut Control;
     /// Prints "Chimi runtime exhausted memory" and exits 70.
     fn chimi_runtime_exhausted_memory() -> !;
 }
@@ -211,7 +204,9 @@ unsafe fn take(call: ClockCall, event: *mut Value, user_timer_task: u64) -> *mut
         match event_kind(event) {
             EventKind::RECEIVE => channel_operation(Intrinsic::CHANNEL_RECEIVE, &[source], call.call_node),
             EventKind::INBOX => {
-                chimi_runtime_process_receive_v1(call.runtime, source, call.span, call.call_node, call.environment)
+                // `Process.receive` on the calling process body's inbox.
+                let mut arguments = [source];
+                kernel_operation(call, Intrinsic::PROCESS_RECEIVE, arguments.as_mut_ptr(), 1)
             }
             EventKind::TASK => channel_operation(Intrinsic::TASK_RESULT, &[source], call.call_node),
             _ => {

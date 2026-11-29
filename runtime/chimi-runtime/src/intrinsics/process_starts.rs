@@ -2,9 +2,8 @@
 //! "Mapping onto the native runtime"): `Supervisor.start`,
 //! `start_supervisor`, `start_process` and `start_handoff`. Each marshals
 //! the Chimi spec or policy records into the scheduler's C structs and asks
-//! the scheduler to start them. Moved from `runtime.c`, which keeps every
-//! incarnation's entry, `chimi_rt_process_entry`, and the release of a
-//! spec's context.
+//! the scheduler to start them. Every incarnation's entry is
+//! `chimi_runtime_process_entry_v1` (task_entry.rs).
 //!
 //! Only the process kernel reaches this file, so only process programs
 //! link it (lab MF06).
@@ -41,8 +40,8 @@ unsafe extern "C" {
 #[derive(Clone, Copy)]
 pub(crate) struct Starter {
     pub(crate) runtime: *mut Runtime,
-    /// `chimi_rt_process_entry`, which only the process kernel's runtime
-    /// defines, so runtime.c passes it in.
+    /// `chimi_runtime_process_entry_v1`, which only the process kernel
+    /// names, so only process programs link it.
     pub(crate) entry: *const c_void,
 }
 

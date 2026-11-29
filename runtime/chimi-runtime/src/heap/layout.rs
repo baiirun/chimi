@@ -542,8 +542,8 @@ pub struct SupervisorPolicy {
 }
 
 /// `ProcessSpecContext` (runtime.c): a spec's context, which every
-/// incarnation's entry (`chimi_rt_process_entry`) reads. The scheduler frees
-/// it through runtime.c's `release_spec_context`.
+/// incarnation's entry (`chimi_runtime_process_entry_v1`) reads. The
+/// scheduler frees it through `chimi_runtime_release_spec_context_v1`.
 #[repr(C)]
 pub struct ProcessSpecContext {
     pub runtime: *mut Runtime,
@@ -657,16 +657,25 @@ impl SchedulerConfig {
 }
 
 /// `ChimiProgramHooks` (runtime.c): what the run takes from the C side of
-/// the runtime. The process kernel's hooks are null in a program without
-/// processes, so that program does not link them.
+/// the runtime, which knows whether it was built with AddressSanitizer.
 #[repr(C)]
 pub struct ProgramHooks {
     /// Every scheduler fiber's stack: larger under AddressSanitizer.
     pub stack_bytes: usize,
-    /// Binds a carrier thread the scheduler starts (`ChimiCarrierEnter`).
-    pub carrier_enter: *const c_void,
+}
+
+/// `ChimiProcessKernelTable` (runtime.h): the process kernel's entry and its
+/// scheduler hooks, which a process program's data fills and every other
+/// program's leaves null, so only a process program links them.
+#[repr(C)]
+pub struct ProcessKernelTable {
+    /// `chimi_runtime_process_kernel_v1` (intrinsics/process_kernel.rs).
+    pub operation: *const c_void,
+    /// `chimi_runtime_release_message_v1` (task_entry.rs).
     pub release_message: *const c_void,
+    /// `chimi_runtime_release_spec_context_v1` (task_entry.rs).
     pub release_spec_context: *const c_void,
+    /// `chimi_runtime_record_process_defect_v1` (scheduler_reports.rs).
     pub process_defect_report: *const c_void,
 }
 
@@ -1985,10 +1994,11 @@ pub const LAYOUT: &[Fact] = facts! {
     constant("CHIMI_SCHEDULER_CLOCK_VIRTUAL" SchedulerConfig::CLOCK_VIRTUAL)
     size("ChimiProgramHooks" ProgramHooks)
     field("ChimiProgramHooks" ProgramHooks, "stack_bytes", stack_bytes)
-    field("ChimiProgramHooks" ProgramHooks, "carrier_enter", carrier_enter)
-    field("ChimiProgramHooks" ProgramHooks, "release_message", release_message)
-    field("ChimiProgramHooks" ProgramHooks, "release_spec_context", release_spec_context)
-    field("ChimiProgramHooks" ProgramHooks, "process_defect_report", process_defect_report)
+    size("ChimiProcessKernelTable" ProcessKernelTable)
+    field("ChimiProcessKernelTable" ProcessKernelTable, "operation", operation)
+    field("ChimiProcessKernelTable" ProcessKernelTable, "release_message", release_message)
+    field("ChimiProcessKernelTable" ProcessKernelTable, "release_spec_context", release_spec_context)
+    field("ChimiProcessKernelTable" ProcessKernelTable, "process_defect_report", process_defect_report)
     size("ChimiSchedulerOutcome" SchedulerOutcome)
     field("ChimiSchedulerOutcome" SchedulerOutcome, "state", state)
     field("ChimiSchedulerOutcome" SchedulerOutcome, "value", value)

@@ -6,11 +6,10 @@
    usage: heap_boundary <scenario ID>   runs that scenario's checks; prints "ok"
    Exits 1 on the first failed check and 2 for an unknown scenario.
 
-   It builds the process-kernel runtime and stands in for the scheduler: its
+   It calls the process kernel directly and stands in for the scheduler: its
    chimi_fiber_request (which replaces the runtime's weak fallback) records each
    request it is handed and accepts it, so a check can see whether a request ever
    reached the scheduler. */
-#define CHIMI_PROCESS_KERNEL 1
 #define CHIMI_HARNESS_FIBER_REQUEST 1
 #include "runtime.c"
 
@@ -194,7 +193,7 @@ static void cb07_foreign_pointer_send_defects_in_the_sender(void) {
   ChimiValue *arguments[] = {process_address_value(CHIMI_ADDRESS_DIRECT, 1),
                              triple(integer_value(1), foreign, integer_value(2))};
   size_t fragments = carrier->heap_totals.live_fragments;
-  ChimiControl *sent = invoke_process(&runtime, CHIMI_INTRINSIC_PROCESS_SEND, arguments, 2, 0, 0, NULL);
+  ChimiControl *sent = chimi_runtime_process_kernel_v1(&runtime, CHIMI_INTRINSIC_PROCESS_SEND, arguments, 2, 0, 0, NULL);
   CHECK(sent->kind == CONTROL_DEFECT, "a send with a foreign pointer did not defect (control %d)",
         (int)sent->kind);
   char owner_a[32], owner_b[32];
@@ -206,7 +205,7 @@ static void cb07_foreign_pointer_send_defects_in_the_sender(void) {
         scheduler_request_count);
   CHECK(carrier->heap_totals.live_fragments == fragments, "the refused send left a fragment");
   ChimiValue *own[] = {arguments[0], triple(integer_value(1), integer_value(2), integer_value(3))};
-  ChimiControl *accepted = invoke_process(&runtime, CHIMI_INTRINSIC_PROCESS_SEND, own, 2, 0, 0, NULL);
+  ChimiControl *accepted = chimi_runtime_process_kernel_v1(&runtime, CHIMI_INTRINSIC_PROCESS_SEND, own, 2, 0, 0, NULL);
   CHECK(accepted->kind == CONTROL_SUCCESS, "a send of an owned message failed");
   CHECK(scheduler_request_count == 1 && scheduler_requests[0] == CHIMI_REQUEST_PROCESS_SEND,
         "an owned message did not reach the scheduler as one send");

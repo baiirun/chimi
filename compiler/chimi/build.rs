@@ -1,9 +1,8 @@
 //! Prebuilds the native runtime archive once per compiler build, so `chimi build`
 //! does not compile `runtime.c` per project (it dominated a cold build).
 //!
-//! Writes `$OUT_DIR/libchimi_rt.a` and `$OUT_DIR/libchimi_rt.key`, and the
-//! process-kernel variant `libchimi_rt_process.a` and `libchimi_rt_process.key`
-//! (`PROCESS_KERNEL_FLAG`), which the compiler embeds. The key is computed from the exact bytes compiled here; the
+//! Writes `$OUT_DIR/libchimi_rt.a` and `$OUT_DIR/libchimi_rt.key`, which the
+//! compiler embeds. The key is computed from the exact bytes compiled here; the
 //! compiler recomputes it from the sources it embeds and its current `cc`, and
 //! uses the prebuilt archive only when the two agree. When no archive can be
 //! built here (feature off, cross-compiling, no `cc`, a compile error), both
@@ -108,8 +107,9 @@ fn main() {
         "cargo:rustc-env=CHIMI_BUILT_STANDALONE_RUNTIME_ARCHIVE={}",
         standalone_path.display()
     );
-    for (name, process_kernel) in [("libchimi_rt", false), ("libchimi_rt_process", true)] {
-        let (bytes, key) = match prebuild(&out, &target, name, process_kernel) {
+    {
+        let name = "libchimi_rt";
+        let (bytes, key) = match prebuild(&out, &target, name) {
             Ok(Some(built)) => built,
             Ok(None) => (Vec::new(), String::new()),
             Err(error) => {
@@ -596,7 +596,6 @@ fn prebuild(
     out: &Path,
     target: &str,
     name: &str,
-    process_kernel: bool,
 ) -> Result<Option<(Vec<u8>, String)>, String> {
     if !prebuilds(target) {
         return Ok(None);
@@ -625,7 +624,7 @@ fn prebuild(
     let archive = directory.join(format!("{name}.a"));
     let _ = std::fs::remove_file(&archive);
     run(Command::new(RUNTIME_C_COMPILER)
-        .args(runtime_c_flags(process_kernel))
+        .args(RUNTIME_C_FLAGS)
         .arg("-I")
         .arg(&directory)
         .arg("-c")
@@ -642,7 +641,6 @@ fn prebuild(
         runtime_header: &runtime_header,
         binding_header: &binding_header,
         fiber_header: &fiber_header,
-        process_kernel,
     });
     Ok(Some((bytes, key)))
 }

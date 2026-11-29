@@ -786,7 +786,8 @@ static void *start_a_task_unbound(void *unused) {
 }
 
 /* The Rust body of every incarnation's entry (intrinsics/task_entry.rs),
-   which is in the runtime archive even where the kernel's C wrapper is not. */
+   which the runtime archive holds for every program; only the process
+   kernel names it, so a program links it only when it links the kernel. */
 ChimiFiberResult chimi_runtime_process_entry_v1(void *raw_context);
 
 static void *start_a_process_unbound(void *unused) {

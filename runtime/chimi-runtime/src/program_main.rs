@@ -12,6 +12,7 @@ use crate::constants::chimi_runtime_decode_constants_v1;
 use crate::heap::allocator::start_profile;
 use crate::heap::layout::{Function, ProfileRow, ProgramHooks, Runtime, RunnerOptions};
 use crate::intrinsics::console_io::chimi_runtime_console_drain_v1;
+use crate::intrinsics::process_kernel::links_kernel;
 use crate::intrinsics::signals::chimi_runtime_install_stop_signals_v1;
 use crate::process_end::{
     chimi_runtime_default_carriers_v1, chimi_runtime_exhausted_memory, chimi_runtime_exit_v1,
@@ -92,7 +93,6 @@ pub unsafe extern "C" fn chimi_runtime_main_v1(
     argc: i32,
     argv: *const *const c_char,
     simulation: bool,
-    process_kernel: bool,
     hooks: *const ProgramHooks,
     stdout: *mut libc::FILE,
     stderr: *mut libc::FILE,
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn chimi_runtime_main_v1(
             &options,
             argc,
             argv,
-            process_kernel,
+            links_kernel(),
             hooks,
             stdout,
             stderr,

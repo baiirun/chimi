@@ -24,7 +24,7 @@ MUTATIONS = [
         "Intrinsic::SELECT_RECEIVE..=Intrinsic::SELECT_FIRST =>",
     )], ("wait", "channel_variants")),
     mutant("an inbox event takes a task result", WAITS, [(
-        "                chimi_runtime_process_receive_v1(call.runtime, source, call.span, call.call_node, call.environment)",
+        "                kernel_operation(call, Intrinsic::PROCESS_RECEIVE, arguments.as_mut_ptr(), 1)",
         "                channel_operation(Intrinsic::TASK_RESULT, &[source], call.call_node)",
     )], ("wait", "language")),
     mutant("Wait.at measures from now", WAITS, [(

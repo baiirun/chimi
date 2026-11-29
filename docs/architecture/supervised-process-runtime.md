@@ -824,14 +824,17 @@ kind of check. Processes extend this in three tiers:
 Fragment copy and owner checks live in the heap object that every tier links.
 The supervisor code is the only addition that processes bring.
 
-As built (ts-6ccbc9 U5), the process tier is a second variant of the runtime
-archive, `libchimi_rt_process.a`, compiled from `runtime.c` with
-`-DCHIMI_PROCESS_KERNEL=1`. `build.rs` prebuilds both variants. The variant
-holds the code that talks to the scheduler's process kernel: marshalling,
-`Process.send` and `receive`, the supervisor requests, the incarnation entry
-`chimi_rt_process_entry`, and the `release_message` and
-`release_spec_context` hooks. The pure data constructors and the trace
-family's encoding are in both variants. The scheduler's supervisor records,
+As built, the process tier is the runtime's process kernel
+(chimi-runtime `intrinsics/process_kernel.rs` and `process_starts.rs`): the
+code that talks to the scheduler's process kernel (marshalling,
+`Process.send` and `receive`, the supervisor requests), the incarnation entry
+`chimi_runtime_process_entry_v1`, and the `release_message` and
+`release_spec_context` hooks. Only a process program's data names the kernel,
+in `CHIMI_PROCESS_KERNEL_TABLE` (runtime.h), so only a process program links
+it; every other program's table is null and the linker drops the kernel.
+Until CHI-305 step 6 the tier was a second variant of the runtime archive,
+`libchimi_rt_process.a`, compiled with `-DCHIMI_PROCESS_KERNEL=1`. The pure
+data constructors and the trace family's encoding are in every program. The scheduler's supervisor records,
 name table, and mailboxes are Rust code in `libchimi_fiber.a`, which every
 scheduler program links, and are not split out. Lab scenario MF06 checks the
 symbols of the three tiers.
@@ -850,7 +853,7 @@ symbols of the three tiers.
   contexts released by the scheduler, so the runtime frees only the contexts
   of a start it never issued (its specs failed to marshal, or a handoff's
   argument could not be copied). Since fiber ABI 34.
-- Every incarnation runs `chimi_rt_process_entry`: a new heap, a copy of the
+- Every incarnation runs `chimi_runtime_process_entry_v1`: a new heap, a copy of the
   body from the context's fragment (`fragment_copy_into_current`, which leaves
   the fragment for the next incarnation), and the body called with an inbox
   value. Return, `Failure`, defect, and cancellation map to

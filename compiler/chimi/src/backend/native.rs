@@ -3,10 +3,10 @@
 use super::BackendProgram;
 use super::bindings::{BINDING_HEADER, BindingPackage, PackageCode, packages_for};
 use super::direct_loop::{Pass, direct_loops, emit_pass};
-use super::program_data::{render_program_data, requires_process_runtime};
+use super::program_data::render_program_data;
 use super::runtime_archive_key::{
     BindingArchiveInputs, CTools, RuntimeArchiveInputs, binding_archive_key,
-    binding_package_flags, compile_binding_archive, runtime_archive_key, runtime_c_flags,
+    binding_package_flags, compile_binding_archive, runtime_archive_key, RUNTIME_C_FLAGS,
 };
 use super::target::BuildTarget;
 use crate::executable::{CoreOperation, CoreProgram};
@@ -31,7 +31,7 @@ const CODEGEN_IDENTITY: &str = "cranelift-0.131.3";
 const CODEGEN_SETTINGS: &str = "is_pic=true;debug=false";
 const C_SETTINGS: &str = "cc:-std=c11,-O2;debug=false";
 const NATIVE_LOWERING_REVISION: &str = "fiber-runtime-abi-v5-process-kernel;direct-integer-loop-v1";
-const RUNTIME_ABI_VERSION: u32 = 60;
+const RUNTIME_ABI_VERSION: u32 = 61;
 const FIBER_RUNTIME_ABI_VERSION: u32 = chimi_fiber::ABI_VERSION;
 static CACHE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -312,7 +312,6 @@ fn build_to_path(
     executable_path: &Path,
     target: &BuildTarget,
 ) -> Result<NativeArtifact, String> {
-    let process_kernel = requires_process_runtime(&program.core);
     std::fs::create_dir_all(output_directory)
         .map_err(|error| format!("create native artifact directory: {error}"))?;
     if let Some(parent) = executable_path
@@ -325,11 +324,7 @@ fn build_to_path(
     let data_source_path = output_directory.join("program_data.c");
     let data_object_path = output_directory.join("program_data.o");
     let runtime_object_path = output_directory.join("runtime.o");
-    let runtime_archive_name = if process_kernel {
-        "libchimi_rt_process.a"
-    } else {
-        "libchimi_rt.a"
-    };
+    let runtime_archive_name = "libchimi_rt.a";
     let runtime_archive_path = output_directory.join(runtime_archive_name);
     let fiber_runtime_archive_path =
         requires_fiber_runtime(&program.core).then(|| output_directory.join("libchimi_fiber.a"));
@@ -430,10 +425,9 @@ fn build_to_path(
         runtime_header: RUNTIME_HEADER.as_bytes(),
         binding_header: BINDING_HEADER.as_bytes(),
         fiber_header: FIBER_RUNTIME_HEADER.as_bytes(),
-        process_kernel,
     });
     let runtime_key = test_build.runtime_key(runtime_key);
-    if let Some(archive) = prebuilt_runtime_archive(&runtime_key, process_kernel) {
+    if let Some(archive) = prebuilt_runtime_archive(&runtime_key) {
         std::fs::write(&runtime_archive_path, archive)
             .map_err(|error| format!("materialize prebuilt native runtime: {error}"))?;
         cache.record_prebuilt(runtime_archive_name);
@@ -449,7 +443,7 @@ fn build_to_path(
                 run(
                     tools
                         .cc_command()
-                        .args(runtime_c_flags(process_kernel))
+                        .args(RUNTIME_C_FLAGS)
                         .args(&test_build.runtime_flags)
                         .arg("-I")
                         .arg(&include_directory)
@@ -726,10 +720,6 @@ const TEST_RUNTIME_SANITIZERS: [&str; 1] = ["address,undefined"];
 // Written by `build.rs`; each is empty when the compiler was built without it.
 const PREBUILT_RUNTIME_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libchimi_rt.a"));
 const PREBUILT_RUNTIME_KEY: &str = include_str!(concat!(env!("OUT_DIR"), "/libchimi_rt.key"));
-const PREBUILT_PROCESS_RUNTIME_ARCHIVE: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/libchimi_rt_process.a"));
-const PREBUILT_PROCESS_RUNTIME_KEY: &str =
-    include_str!(concat!(env!("OUT_DIR"), "/libchimi_rt_process.key"));
 
 /// A test build of the runtime and binding packages: extra C flags for their
 /// compiles and extra flags for the link. Empty outside test builds.
@@ -820,19 +810,11 @@ fn test_runtime_build() -> Result<TestRuntimeBuild, String> {
     Ok(build)
 }
 
-/// The archive of the variant `build.rs` compiled, when it was compiled from
-/// exactly the inputs `key` names (the embedded sources and today's `cc`);
-/// otherwise `None`, and the caller compiles the runtime into the project cache.
-fn prebuilt_runtime_archive(key: &str, process_kernel: bool) -> Option<&'static [u8]> {
-    let (archive, prebuilt_key) = if process_kernel {
-        (
-            PREBUILT_PROCESS_RUNTIME_ARCHIVE,
-            PREBUILT_PROCESS_RUNTIME_KEY,
-        )
-    } else {
-        (PREBUILT_RUNTIME_ARCHIVE, PREBUILT_RUNTIME_KEY)
-    };
-    (!prebuilt_key.is_empty() && prebuilt_key == key).then_some(archive)
+/// The archive `build.rs` compiled, when it was compiled from exactly the
+/// inputs `key` names (the embedded sources and today's `cc`); otherwise
+/// `None`, and the caller compiles the runtime into the project cache.
+fn prebuilt_runtime_archive(key: &str) -> Option<&'static [u8]> {
+    (!PREBUILT_RUNTIME_KEY.is_empty() && PREBUILT_RUNTIME_KEY == key).then_some(PREBUILT_RUNTIME_ARCHIVE)
 }
 
 // Written by `build.rs`; empty when the nested build of `chimi-fiber` failed
