@@ -1044,10 +1044,10 @@ test "serve" {{
 // reads in one task and writes its banner in another, the reader first,
 // leaves the writer waiting in an inner read that never comes unless the
 // second task waits for the first's handshake. Over loopback, since a fake
-// pair's channel ends belong to one task.
+// pair's channel ends belong to one task, and on both clocks.
 #[test]
 fn a_deferred_handshake_is_driven_by_one_task_at_a_time() {
-    let result = Scratch::new(
+    let scratch = Scratch::new(
         "deferred-tasks",
         &suite(
             r#"
@@ -1078,6 +1078,60 @@ fn banner() -> Text needs { network: Network, clock: Clock } {
 test "two tasks" {
   let outcome = banner() using { network: Net.host_for_tests() }
   outcome |> Test.assert_equal("220 ready QUIT 0")
+}
+"#,
+        ),
+    );
+    assert_passed(&scratch.test(&[], &["--clock=real"]), 1);
+    // Under the virtual clock a socket wait holds time, so a waiting task
+    // that slept between tries would never wake (review finding, CHI-288).
+    assert_passed(&scratch.test(&[], &[]), 1);
+}
+
+// Rejects a deferred handshake that breaks once the task that accepted the
+// connection has ended (CHI-288): the accepting task returns the connection
+// and ends, then one task reads and another writes before the client has
+// started its handshake. Both finish once the client handshakes 500 ms
+// later: the writer's bytes arrive, and the reader gets the client's. The
+// waiting task used to retry with no pause once the accepting task's watch
+// was gone, which this test cannot see but `time` does: with the client
+// 4 s late, 6.4 s of CPU before the fix against 0.8 s after.
+#[test]
+fn a_deferred_handshake_survives_the_accepting_task() {
+    let result = Scratch::new(
+        "accepted-elsewhere",
+        &suite(
+            r#"
+import std/clock as Clock
+import std/clock.{Clock}
+
+fn shared() -> (Text, Text) needs { network: Network, clock: Clock } {
+  Resource.scoped(fn() { Tls.listener(Net.listen("127.0.0.1", 0), server_identity(SERVER_CERT)) }, Net.close_listener, fn(listener) {
+    let port = Net.port(Net.listener_address(listener))
+    let accepting = Task.start(fn() { Net.accept(listener) })
+    Resource.scoped(fn() { Net.connect("127.0.0.1", port) }, Net.close, fn(client_end) {
+      let served = Task.result(accepting)
+      let reader = Task.start(fn() { Bytes.to_text(Stream.read_all(Net.reader(served), 1024)) })
+      let writer = Task.start(fn() {
+        Stream.write(Net.writer(served), Bytes.from_text("from the server"))
+        Stream.close(Net.writer(served))
+      })
+      Clock.sleep(Duration.milliseconds(500))
+      let client = Tls.client(client_end, "localhost", trusting(CA))
+      Stream.write(Net.writer(client), Bytes.from_text("from the client"))
+      Stream.close(Net.writer(client))
+      let answer = Bytes.to_text(Stream.read_all(Net.reader(client), 1024))
+      Task.result(writer)
+      let got = Task.result(reader)
+      Net.close(served)
+      (answer, got)
+    })
+  })
+}
+
+test "accepted elsewhere" {
+  let result = shared() using { network: Net.host_for_tests() }
+  result |> Test.assert_equal(("from the server", "from the client"))
 }
 "#,
         ),
