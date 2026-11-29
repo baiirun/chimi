@@ -1,8 +1,11 @@
-//! `std/resource.scoped` on the reference interpreter. `runtime.c` implements
-//! the same contract in `resource_scoped`; the `std-tests/resource` programs
+//! `std/resource.scoped` on the reference interpreter. The native runtime
+//! implements the same contract in `intrinsics/scopes.rs` `resource_scoped`; the `std-tests/resource` programs
 //! run on both and must agree. The interpreter has no scheduler, so nothing
 //! can cancel a release here and masking is a native concern.
 
+use std::sync::Arc;
+
+use super::causes::Suppression;
 use super::{Control, Environment, Evaluator, RuntimeValue};
 use crate::ids::CoreNodeId;
 use crate::standard::StandardFunction;
@@ -49,13 +52,27 @@ impl Evaluator<'_> {
 /// The outcome of a scoped use once its release has run
 /// (`std/resource.chimi`, `scoped`): a release failure replaces the use's value
 /// or failure; a defect or cancellation in the use stays primary; a release
-/// defect replaces everything except a use defect.
+/// defect replaces everything except a use defect. The outcome that loses,
+/// unless it is a success, is kept as a suppressed cause of the winner's: a
+/// losing release as `Cleanup`, a replaced use as `Displaced` (CHI-236).
 fn after_release(used: Control, released: Control) -> Control {
-    match (used, released) {
-        (used @ Control::Defect { .. }, _) => used,
-        (_, released @ Control::Defect { .. }) => released,
-        (used @ Control::Cancellation(_), _) => used,
-        (_, released @ (Control::Failure(..) | Control::Cancellation(_))) => released,
-        (used, _) => used,
+    let use_wins = match (&used, &released) {
+        (Control::Defect { .. }, _) => true,
+        (_, Control::Defect { .. }) => false,
+        (Control::Cancellation(_), _) => true,
+        (_, Control::Failure(..) | Control::Cancellation(_)) => false,
+        _ => true,
+    };
+    let (winner, loser, reason) = if use_wins {
+        (used, released, Suppression::Cleanup)
+    } else {
+        (released, used, Suppression::Displaced)
+    };
+    match (winner.cause(), loser.cause()) {
+        (Some(cause), Some(lost)) => {
+            let cause = cause.with_suppressed(Arc::unwrap_or_clone(lost), reason);
+            winner.with_cause(cause)
+        }
+        _ => winner,
     }
 }

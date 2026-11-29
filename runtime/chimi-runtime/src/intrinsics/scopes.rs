@@ -7,7 +7,9 @@
 
 use core::ptr;
 
-use super::causes::{cause_with_frame, control_cause, control_with_cause};
+use super::causes::{
+    REASON_CLEANUP, REASON_DISPLACED, cause_with_frame, cause_with_suppressed, control_cause, control_with_cause,
+};
 use super::debug::render;
 use super::standard::{defect, defect_with, shape_defect, success};
 use super::text::HeapText;
@@ -209,29 +211,29 @@ pub unsafe fn capture_defect(call: ScopeCall, arguments: &[*mut Value]) -> *mut 
     }
 }
 
-/// The outcome of `Resource.scoped` once release has run
-/// (std/resource.chimi): a use defect stays; then a release defect; then a
-/// use cancellation; then a release failure or cancellation replaces the
-/// use's value or failure.
+/// The outcome of a scoped use once its release has run (std/resource.chimi,
+/// `scoped`): a defect or cancellation in the use stays primary; a release
+/// defect replaces everything except a use defect; a release failure or
+/// cancellation replaces the use's value or failure. The outcome that loses,
+/// unless it is a success, is kept as a suppressed cause of the winner's: a
+/// losing release as `Cleanup`, a replaced use as `Displaced` (CHI-236).
 ///
 /// # Safety
-/// Both are live.
+/// Runs on a fiber that may allocate; both outcomes are live.
 unsafe fn after_release(used: *mut Control, released: *mut Control) -> *mut Control {
     // SAFETY: the caller's contract.
     unsafe {
-        if (*used).kind == ControlKind::DEFECT {
-            return used;
+        let use_wins = (*used).kind == ControlKind::DEFECT
+            || ((*released).kind != ControlKind::DEFECT
+                && ((*used).kind == ControlKind::CANCEL
+                    || !matches!((*released).kind, ControlKind::FAILURE | ControlKind::CANCEL)));
+        let (winner, loser, reason) =
+            if use_wins { (used, released, REASON_CLEANUP) } else { (released, used, REASON_DISPLACED) };
+        if (*loser).kind == ControlKind::SUCCESS {
+            return winner;
         }
-        if (*released).kind == ControlKind::DEFECT {
-            return released;
-        }
-        if (*used).kind == ControlKind::CANCEL {
-            return used;
-        }
-        if matches!((*released).kind, ControlKind::FAILURE | ControlKind::CANCEL) {
-            return released;
-        }
-        used
+        let cause = cause_with_suppressed(control_cause(winner), control_cause(loser), reason);
+        control_with_cause(winner, cause)
     }
 }
 
