@@ -16,6 +16,7 @@
 use core::ffi::{CStr, c_char};
 use core::ptr;
 
+use super::causes::{control_with_cause, timed_out_cause};
 use super::message::Message;
 use super::standard::{defect, defect_with, failure, shape_defect, standard_value, success, void_value};
 use crate::duration;
@@ -326,7 +327,14 @@ unsafe fn run_in_scope(call: ClockCall, operation: *mut Value, now: i64, deadlin
                 return defect(c"Task.timeout scheduler request failed", node);
             }
             if was_cancelled && exit.value == 1 {
-                return timed_out(limit, node);
+                // Context the cancellation picked up says what was running
+                // when the time ran out, so the failure keeps it as its cause.
+                let failed = timed_out(limit, node);
+                if (*failed).kind != ControlKind::FAILURE {
+                    return failed;
+                }
+                let cause = timed_out_cause(control, (*failed).value, node, duration::text(limit).as_bytes());
+                return if cause.is_null() { failed } else { control_with_cause(failed, cause) };
             }
             return control;
         }

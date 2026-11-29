@@ -47,6 +47,11 @@ mod fallbacks {
     }
 
     #[unsafe(no_mangle)]
+    extern "C" fn chimi_fiber_cancel_reason(_inherited: *mut i64) -> u32 {
+        0
+    }
+
+    #[unsafe(no_mangle)]
     extern "C" fn chimi_fiber_scope_cancel_pending() -> u32 {
         0
     }

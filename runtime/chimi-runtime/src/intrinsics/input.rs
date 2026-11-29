@@ -24,7 +24,7 @@ use crate::heap::layout::{
     AllocationScope, Callable, Control, ControlKind, Runtime, Scheduler, SchedulerRequest, StandardConstructor,
     Value, ValueKind,
 };
-use crate::heap::values::{integer_value, new_control, text_value};
+use crate::heap::values::{integer_value, text_value};
 use crate::heap::young;
 use crate::scheduler;
 
@@ -327,7 +327,7 @@ unsafe fn line_callback(
 /// Runs on a fiber that may allocate.
 unsafe fn cancelled() -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }
 
 const SHAPE: &CStr = c"verified host function has invalid runtime arguments";

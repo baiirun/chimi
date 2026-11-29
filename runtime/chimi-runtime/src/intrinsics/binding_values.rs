@@ -13,9 +13,9 @@ use core::ptr;
 
 use super::host::tuple;
 use super::standard::{boolean_value, defect, defect_with, standard_value, success, void_value};
-use crate::heap::layout::{BindingCall, Control, ControlKind, StandardConstructor, Value, ValueKind};
+use crate::heap::layout::{BindingCall, Control, StandardConstructor, Value, ValueKind};
 use crate::heap::list;
-use crate::heap::values::{integer_value, new_control, text_value};
+use crate::heap::values::{integer_value, text_value};
 
 /// Argument `index` of `call` when it is a `kind`, else null.
 ///
@@ -327,5 +327,5 @@ pub unsafe extern "C" fn chimi_binding_defect(call: *mut BindingCall, message: *
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn chimi_binding_cancelled(_call: *mut BindingCall) -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }

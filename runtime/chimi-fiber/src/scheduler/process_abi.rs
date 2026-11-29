@@ -690,6 +690,11 @@ impl Scheduler {
     /// Replies with a cancellation the body must propagate.
     fn respond_cancel(&mut self, waiter: Waiter, status: u32) {
         if self.still_waiting(waiter) {
+            let shutdown = super::scope::CancelInfo {
+                reason: Some(super::CancelReason::Shutdown),
+                inherited: 0,
+            };
+            self.note_cancel(waiter.task, shutdown);
             self.tasks
                 .get_mut(&waiter.task)
                 .expect("waiting task")
@@ -699,7 +704,9 @@ impl Scheduler {
     }
 }
 
-fn outcome_of(outcome: TaskOutcome) -> SchedulerOutcome {
+/// The root's `outcome`; a cancellation's value is the word its fiber ended
+/// with (`cancellation`), or 0.
+fn outcome_of(outcome: TaskOutcome, cancellation: i64) -> SchedulerOutcome {
     match outcome {
         TaskOutcome::Succeeded(value) => SchedulerOutcome {
             state: ChimiFiberState::Succeeded as u32,
@@ -709,7 +716,7 @@ fn outcome_of(outcome: TaskOutcome) -> SchedulerOutcome {
         },
         TaskOutcome::Cancelled => SchedulerOutcome {
             state: ChimiFiberState::Cancelled as u32,
-            value: 0,
+            value: cancellation,
             origin: 0,
             defect_code: 0,
         },
@@ -813,8 +820,9 @@ impl Scheduler {
             Ok(TaskResult::Ready(outcome)) => {
                 // The outcome's value passes to the caller; the scheduler
                 // releases every other value when it is dropped.
+                let cancellation = self.cancellation_word(root);
                 self.hand_out_outcome_value(root, outcome);
-                outcome_of(outcome)
+                outcome_of(outcome, cancellation)
             }
             Ok(TaskResult::Pending) | Err(_) => defect_outcome(SCHEDULER_DEFECT_CODE),
         }

@@ -9,8 +9,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use super::standard::{boolean_value, shape_defect, success, void_value};
-use crate::heap::layout::{Control, ControlKind, Intrinsic, Runtime, Value, ValueKind};
-use crate::heap::values::{new_control, text_value};
+use crate::heap::layout::{Control, Intrinsic, Runtime, Value, ValueKind};
+use crate::heap::values::{text_value};
 use crate::metrics::Aggregate;
 use crate::pthread_locked::PthreadLocked;
 use crate::text_abi::{ChimiOwnedText, owned_text, utf8};
@@ -96,7 +96,7 @@ unsafe fn is_cancelled(runtime: *const Runtime) -> bool {
 /// Runs on a fiber that may allocate.
 unsafe fn cancelled() -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }
 
 /// The bytes of a Text value.

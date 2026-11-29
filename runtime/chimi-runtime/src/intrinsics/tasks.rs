@@ -13,7 +13,7 @@ use super::capabilities::{self, chimi_runtime_transfer_to_child_v1};
 use super::causes::{REASON_SIBLING, cause_with_suppressed, control_cause, control_with_cause, with_stored_cause};
 use super::standard::{defect, shape_defect, standard_value, success};
 use super::task_entry::{chimi_runtime_task_entry_v1, task_reply};
-use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled};
+use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled, cancelled_from};
 use crate::heap::allocator::current_carrier;
 use crate::heap::fragment;
 use crate::heap::layout::{
@@ -157,14 +157,15 @@ impl Children {
         self.live += 1;
     }
 
-    /// Cancels every child still live; false when this task was cancelled
-    /// meanwhile.
+    /// Cancels every child still live, for the scheduler's `reason` code;
+    /// false when this task was cancelled meanwhile.
     ///
     /// # Safety
     /// Runs on a fiber of a scheduled program.
-    unsafe fn cancel_live(&self) -> bool {
+    unsafe fn cancel_live(&self, reason: i64) -> bool {
         for index in 0..self.live as usize {
             let mut request = SchedulerRequest::of(Scheduler::REQUEST_TASK_CANCEL);
+            request.value = reason;
             // SAFETY: below `live`; the caller's contract.
             unsafe {
                 request.task = *self.waiting.add(index);
@@ -192,10 +193,16 @@ enum Next {
     /// The child's outcome, at its index in the input list.
     Outcome(*mut Control, u32),
     /// The child ended cancelled.
-    Cancelled,
+    /// The child ended cancelled; its cancellation's word, or 0.
+    Cancelled(i64),
     /// This task must return the control at once.
     Interrupted(*mut Control),
 }
+
+/// `CHIMI_CANCEL_DECIDED` and `CHIMI_CANCEL_OWNER_UNWOUND` (chimi_fiber.h):
+/// why a combinator cancels the children it has left.
+const CANCEL_DECIDED: i64 = 2;
+const CANCEL_OWNER_UNWOUND: i64 = 4;
 
 /// Waits for the first live child to terminate and removes it.
 ///
@@ -229,7 +236,7 @@ unsafe fn next(children: &mut Children, drain: bool, node: i64) -> Next {
             *children.positions.add(found) = *children.positions.add(last);
             return match request.status {
                 Scheduler::RESPONSE_SUCCEEDED => Next::Outcome(task_reply(request.value), position),
-                Scheduler::RESPONSE_CANCELLED => Next::Cancelled,
+                Scheduler::RESPONSE_CANCELLED => Next::Cancelled(request.value),
                 Scheduler::RESPONSE_DEFECTED if request.value > 0 => {
                     Next::Outcome(task_reply(request.value), position)
                 }
@@ -319,7 +326,7 @@ unsafe fn combine(call: TaskCall, intrinsic: u32, operations: *mut Value) -> *mu
                     // forced body that parked now would have its fiber and heap
                     // abandoned (CHI-265).
                     if !((*interrupted).kind == ControlKind::CANCEL && cancel_is_terminal()) {
-                        children.cancel_live();
+                        children.cancel_live(CANCEL_OWNER_UNWOUND);
                     }
                     return interrupted;
                 }
@@ -327,7 +334,7 @@ unsafe fn combine(call: TaskCall, intrinsic: u32, operations: *mut Value) -> *mu
                 // `Task.result` of it would: a scope or shutdown cancelled this
                 // task too, or the child ran `Task.result` on a task it
                 // cancelled itself.
-                Next::Cancelled => decided = cancelled(),
+                Next::Cancelled(word) => decided = cancelled_from(word),
                 Next::Outcome(outcome, position) => {
                     let kind = (*outcome).kind;
                     if kind != ControlKind::SUCCESS && kind != ControlKind::FAILURE {
@@ -349,7 +356,7 @@ unsafe fn combine(call: TaskCall, intrinsic: u32, operations: *mut Value) -> *mu
         }
 
         if children.live > 0 {
-            if !children.cancel_live() {
+            if !children.cancel_live(CANCEL_DECIDED) {
                 return cancelled();
             }
             let collect_siblings = intrinsic == Intrinsic::TASK_ALL && (*decided).kind == ControlKind::FAILURE;
@@ -358,7 +365,7 @@ unsafe fn combine(call: TaskCall, intrinsic: u32, operations: *mut Value) -> *mu
             while children.live > 0 {
                 match next(&mut children, true, node) {
                     Next::Interrupted(interrupted) => return interrupted,
-                    Next::Cancelled => {}
+                    Next::Cancelled(_) => {}
                     Next::Outcome(outcome, _) => {
                         if collect_siblings && (*outcome).kind == ControlKind::FAILURE {
                             cause = cause_with_suppressed(cause, control_cause(outcome), REASON_SIBLING);

@@ -1132,3 +1132,88 @@ fn a_forced_process_inside_a_timeout_releases_its_heap() {
     assert_eq!(scoped, plain);
     std::fs::remove_dir_all(scratch).unwrap();
 }
+
+// ----- Cancellation causes --------------------------------------------------
+
+// Rejects a timed-out failure that forgets what was running when the time ran
+// out: the context frame the cancellation picked up inside the operation must
+// stay, under a link that names the timeout and its limit. A timeout with no
+// such context keeps its plain cause, so its root report is unchanged.
+#[test]
+fn a_timed_out_failure_keeps_the_context_its_cancellation_picked_up() {
+    let result = run_virtual(
+        "timed-out-cause",
+        concat!(
+            "import std/cause as Cause\n",
+            "import std/result as Result\n",
+            "fn charge() -> Int {\n",
+            "  Clock.sleep(Duration.seconds(5))\n",
+            "  1\n",
+            "}\n",
+            "fn describe(result: Result.Result<Int, Timeout>) -> Text {\n",
+            "  case Cause.of(result) {\n",
+            "    Some(cause) -> Cause.to_text(cause)\n",
+            "    None -> \"none\"\n",
+            "  }\n",
+            "}\n",
+            "pub fn main() -> List<Text> {\n",
+            "  let framed = Result.capture(fn() {\n",
+            "    fn() { charge |> Cause.context(\"charging order 4\") } |> Task.timeout(Duration.milliseconds(800))\n",
+            "  })\n",
+            "  let plain = Result.capture(fn() { charge |> Task.timeout(Duration.seconds(1)) })\n",
+            "  [describe(framed), describe(plain)]\n",
+            "}\n",
+        ),
+        "off",
+    );
+    assert_eq!(
+        result.outcome,
+        success(concat!(
+            "[\"expected failure Timeout.TimedOut(800ms) (main.chimi:22)\\n",
+            "  caused by: cancellation requested by a timeout of 800ms\\n",
+            "    context: charging order 4 (main.chimi:22)\",",
+            "\"expected failure Timeout.TimedOut(1s) (main.chimi:24)\"]",
+        ))
+    );
+}
+
+// Rejects a parent that gets a fresh cancellation when a child it waits on
+// ends cancelled: the cancellation passes through both tasks, keeps the frames
+// each added, and names Task.cancel as its reason in the root report.
+#[test]
+fn a_cancellation_keeps_its_reason_and_frames_across_tasks() {
+    let result = run_virtual(
+        "cancel-cause",
+        concat!(
+            "import std/cause as Cause\n",
+            "fn middle() -> Int {\n",
+            "  let leaf = Task.start(fn() -> Int {\n",
+            "    fn() -> Int {\n",
+            "      Clock.sleep(Duration.seconds(10))\n",
+            "      1\n",
+            "    } |> Cause.context(\"in the leaf\")\n",
+            "  })\n",
+            "  Clock.sleep(Duration.seconds(1))\n",
+            "  Task.cancel(leaf)\n",
+            "  fn() { Task.result(leaf) } |> Cause.context(\"joining the leaf\")\n",
+            "}\n",
+            "pub fn main() -> Int {\n",
+            "  let child = Task.start(middle)\n",
+            "  fn() { Task.result(child) } |> Cause.context(\"joining the middle\")\n",
+            "}\n",
+        ),
+        "off",
+    );
+    assert_eq!(result.process.status.code(), Some(130));
+    assert_eq!(
+        result.outcome,
+        concat!(
+            "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"cancellation\",",
+            "\"reason\":\"requested by Task.cancel\",",
+            "\"cause\":\"cancellation requested by Task.cancel\\n",
+            "  context: in the leaf (main.chimi:11)\\n",
+            "  context: joining the leaf (main.chimi:18)\\n",
+            "  context: joining the middle (main.chimi:22)\"}\n",
+        )
+    );
+}

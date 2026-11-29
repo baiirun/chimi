@@ -1262,16 +1262,37 @@ program.
   program needs it.
 - **Producers.** `Task.all` (CHI-205) produces `Sibling` causes and
   `Resource.scoped` (CHI-236) produces `Cleanup` and `Displaced` ones.
+- **Cancellation causes (CHI-226).** The scheduler records why it cancels a
+  task or delivers a scope's cancellation, and the runtime builds the
+  cancellation's cause when the fiber resumes cancelled, so `Cause.context`
+  frames attach on the way out. The summary names the reason:
+  `requested by Task.cancel`, `requested by Task.all or Task.race once its
+  outcome was decided` (a combinator cancelling the children it has left),
+  `requested by a timeout`, `requested by its owner unwinding` (the owner
+  ended or left the scope the task started in), or `requested by shutdown`
+  (a supervisor shutdown or a SIGINT or SIGTERM). The runner's `--cancel`,
+  and a forced end that records no reason, keep `requested before the next
+  semantic operation`. The root outcome
+  record's `reason` is that summary.
+- **Cancellation across tasks.** A child that ends cancelled hands its
+  cancellation to its parent, frames and reason included: `Task.result` of
+  it, a combinator's wait, and a parent parked in `Task.result` when the
+  child ends all continue the child's cancellation instead of starting a
+  fresh one, unless the parent was already being cancelled for a reason of
+  its own, which stands. Only text crosses (the summary and the frames): the child's
+  suppressed causes stay behind, because a task cancelled outright may not
+  issue the requests that hand over a capability a payload holds.
+- **Timeouts.** When the cancellation a `Task.timeout` or `Task.deadline`
+  converts has detail (context frames, a link, or suppressed causes), the `Timeout.TimedOut` failure is caused by
+  it, renamed `requested by a timeout of <limit>`. Without detail the
+  failure keeps its own fresh cause, so a plain timeout reports as before.
+- **Transfer.** The capability walk follows a stored Err's hidden cause, and
+  a task's result hands its parent the capabilities its cause holds.
 - **Not yet.** The host file-close rule does not record its suppressed
   causes. Terminal trace events do not yet carry a cause identity. A defect cause
-  does not hold the parked-stack snapshot. A cancellation cause's summary is
-  the fixed text `requested before the next semantic operation`, not its
-  specific reason. A child task that ends cancelled hands its parent a fresh
-  cancellation, so frames added inside the child are lost, and capability
-  transfer does not walk a cause's payloads (none can reach user code yet).
-  The native tests for
-  channel and task transfer run on the native backend only, because the
-  interpreter has no channel runtime.
+  does not hold the parked-stack snapshot. The interpreter has no
+  cancellation runtime, so the cancellation and transfer tests run on the
+  native backend only.
 
 ### Task combinators as implemented (CHI-205)
 

@@ -52,7 +52,8 @@ pub use self::process_abi::{
     ChimiSupervisorMember, ChimiSupervisorPolicy, DeadlockReport, RootRun,
 };
 pub use self::scope::{
-    ScopeExit, ScopeId, chimi_fiber_cancel_is_terminal, chimi_fiber_scope_cancel_pending,
+    CancelReason, ScopeExit, ScopeId, chimi_fiber_cancel_is_terminal, chimi_fiber_cancel_reason,
+    chimi_fiber_scope_cancel_pending,
 };
 pub use self::select::{
     ChimiSelectSource, SELECT_INBOX, SELECT_RECEIVE, SELECT_TASK, SELECT_TIMER,
@@ -698,6 +699,8 @@ struct Task {
     /// The outcome of a cancellation that waits for the task's releases
     /// (`Scheduler::cancel_task`).
     terminating: Option<TaskOutcome>,
+    /// Why the task, rather than one of its scopes, is being cancelled.
+    cancel: scope::CancelInfo,
     /// An end decided on another carrier while this task's fiber ran there
     /// (`TaskPhase::Running`); its own carrier applies it when the resume
     /// returns (`complete_run`).
@@ -814,12 +817,15 @@ impl SchedulerOptions {
 enum TaskValue {
     Result(i64),
     Defect(i64),
+    /// The cancellation a fiber ended with, kept so a waiting parent or the
+    /// root's runner can read its cause.
+    Cancellation(i64),
 }
 
 impl TaskValue {
     fn word(self) -> i64 {
         match self {
-            Self::Result(word) | Self::Defect(word) => word,
+            Self::Result(word) | Self::Defect(word) | Self::Cancellation(word) => word,
         }
     }
 }
@@ -916,14 +922,18 @@ pub struct Scheduler {
 unsafe impl Send for Scheduler {}
 
 /// Writes a terminal child's outcome into a `REQUEST_TASK_RESULT`,
-/// `REQUEST_TASK_ANY`, or `REQUEST_TASK_DRAIN` reply.
-fn reply_with_outcome(request: &mut SchedulerRequest, outcome: TaskOutcome) {
+/// `REQUEST_TASK_ANY`, or `REQUEST_TASK_DRAIN` reply. A cancellation's
+/// value is the word its fiber ended with (`cancellation`), or 0.
+fn reply_with_outcome(request: &mut SchedulerRequest, outcome: TaskOutcome, cancellation: i64) {
     match outcome {
         TaskOutcome::Succeeded(value) => {
             request.status = RESPONSE_SUCCEEDED;
             request.value = value;
         }
-        TaskOutcome::Cancelled => request.status = RESPONSE_CANCELLED,
+        TaskOutcome::Cancelled => {
+            request.status = RESPONSE_CANCELLED;
+            request.value = cancellation;
+        }
         TaskOutcome::Defected { origin, code } => {
             request.status = RESPONSE_DEFECTED;
             request.owner = origin.get();
@@ -1792,6 +1802,16 @@ impl Scheduler {
     }
 
     pub fn cancel(&mut self, owner: Option<TaskId>, task: TaskId) -> Result<(), SchedulerError> {
+        self.cancel_for(owner, task, CancelReason::Requested)
+    }
+
+    /// [`Self::cancel`], naming why.
+    pub fn cancel_for(
+        &mut self,
+        owner: Option<TaskId>,
+        task: TaskId,
+        reason: CancelReason,
+    ) -> Result<(), SchedulerError> {
         if let Err(error) = self.require_owner(owner, task) {
             return Err(self.task_handle_violation(owner, error, REQUEST_TASK_CANCEL));
         }
@@ -1801,7 +1821,7 @@ impl Scheduler {
         ) {
             return Ok(());
         }
-        self.cancel_task(task, TaskOutcome::Cancelled);
+        self.cancel_task_for(task, reason);
         Ok(())
     }
 
@@ -2101,8 +2121,20 @@ impl Scheduler {
                 record.children.is_empty(),
                 "a terminal task has no live children"
             );
-            if let Some(TaskValue::Result(word)) = self.task_values.get(&task).copied() {
+            if let Some(value @ (TaskValue::Result(_) | TaskValue::Cancellation(_))) =
+                self.task_values.get(&task).copied()
+            {
                 self.task_values.remove(&task);
+                let word = value.word();
+                if matches!(value, TaskValue::Cancellation(_)) {
+                    // A parent that inherited this cancellation and has not
+                    // resumed yet must not read the released word.
+                    for (_, record) in self.tasks.iter_mut() {
+                        if record.cancel.inherited == word {
+                            record.cancel.inherited = 0;
+                        }
+                    }
+                }
                 if let Some((release, context)) = self.config.release_task_value {
                     // SAFETY: as for `release_channel_value`; the value is
                     // removed from the map before it is released.
@@ -2125,6 +2157,16 @@ impl Scheduler {
         })
     }
 
+    /// The word `task`'s fiber ended its cancellation with, or 0 when none is
+    /// kept: the scheduler keeps no values without a release hook, and a
+    /// task ended before its fiber ran has none.
+    fn cancellation_word(&self, task: TaskId) -> i64 {
+        match self.task_values.get(&task) {
+            Some(TaskValue::Cancellation(word)) => *word,
+            _ => 0,
+        }
+    }
+
     /// Hands `root`'s outcome value to the caller: it leaves the scheduler's
     /// keeping and is not released when the scheduler is dropped. The value
     /// belongs to the root for a result and to the origin for a defect code;
@@ -2133,7 +2175,8 @@ impl Scheduler {
         let (owner, value) = match outcome {
             TaskOutcome::Succeeded(word) => (root, TaskValue::Result(word)),
             TaskOutcome::Defected { origin, code } => (origin, TaskValue::Defect(code)),
-            TaskOutcome::Cancelled | TaskOutcome::StackOverflow { .. } => return,
+            TaskOutcome::Cancelled => (root, TaskValue::Cancellation(self.cancellation_word(root))),
+            TaskOutcome::StackOverflow { .. } => return,
         };
         if self.task_values.get(&owner) == Some(&value) {
             self.task_values.remove(&owner);
@@ -2151,6 +2194,9 @@ impl Scheduler {
             state if state == ChimiFiberState::Succeeded as u32 => TaskValue::Result(event.value),
             state if state == ChimiFiberState::Defected as u32 => {
                 TaskValue::Defect(event.defect_code)
+            }
+            state if state == ChimiFiberState::Cancelled as u32 && event.value != 0 => {
+                TaskValue::Cancellation(event.value)
             }
             _ => return,
         };
@@ -2276,6 +2322,7 @@ impl Scheduler {
                 io_wait: None,
                 started_at,
                 terminating: None,
+                cancel: scope::CancelInfo::default(),
                 pending_end: None,
             },
         );
@@ -2346,6 +2393,7 @@ impl Scheduler {
             scope_pending: self.scope_cancel_pending(task),
             polls: self.polls_scope_deadlines(task),
             incarnation: self.tasks[&task].process,
+            cancel: self.resume_cancel(task, command),
         };
         let clock = self.clock.reading();
         let fiber = self
@@ -2398,7 +2446,7 @@ impl Scheduler {
                 );
                 let record = self.tasks.get_mut(&task)?;
                 debug_assert!(matches!(record.phase, TaskPhase::Draining(_)), "an unwind job's task drains");
-                let context = scope::ResumeContext::terminal(record.process);
+                let context = scope::ResumeContext::terminal(record.process, record.cancel);
                 let fiber = record.fiber.as_mut()?.enter(context, clock);
                 Some(carrier::Runnable {
                     task,
@@ -2691,7 +2739,8 @@ impl Scheduler {
             REQUEST_TASK_RESULT => match self.result(Some(owner), TaskId(request.task)) {
                 Ok(TaskResult::Pending) => request.status = RESPONSE_PENDING,
                 Ok(TaskResult::Ready(outcome)) => {
-                    reply_with_outcome(request, outcome);
+                    let cancellation = self.cancellation_word(TaskId(request.task));
+                    reply_with_outcome(request, outcome, cancellation);
                     let _ = self.wake(owner);
                 }
                 Err(_) => request.status = RESPONSE_ERROR,
@@ -2719,7 +2768,7 @@ impl Scheduler {
                                 unreachable!("first_terminal returns a terminal child");
                             };
                             self.tasks.get_mut(&task).expect("terminal child").observed = true;
-                            reply_with_outcome(request, outcome);
+                            reply_with_outcome(request, outcome, self.cancellation_word(task));
                             let _ = self.wake_front(owner);
                         }
                         Ok(None) => request.status = RESPONSE_PENDING,
@@ -2728,7 +2777,14 @@ impl Scheduler {
                 }
             }
             REQUEST_TASK_CANCEL => {
-                request.status = if self.cancel(Some(owner), TaskId(request.task)).is_ok() {
+                // A combinator names why it cancels the children it no
+                // longer needs; 0 is `Task.cancel`.
+                let reason = match request.value {
+                    2 => CancelReason::Decided,
+                    4 => CancelReason::OwnerUnwound,
+                    _ => CancelReason::Requested,
+                };
+                request.status = if self.cancel_for(Some(owner), TaskId(request.task), reason).is_ok() {
                     RESPONSE_OK
                 } else {
                     RESPONSE_ERROR
@@ -2976,7 +3032,7 @@ impl Scheduler {
         }
         let clock = self.clock.reading();
         let record = self.tasks.get_mut(&task).expect("non-terminal task");
-        let context = scope::ResumeContext::terminal(record.process);
+        let context = scope::ResumeContext::terminal(record.process, record.cancel);
         let cleanup = record
             .fiber
             .as_mut()
@@ -3078,7 +3134,7 @@ impl Scheduler {
             .copied()
             .collect();
         for child in children {
-            self.cancel_task(child, TaskOutcome::Cancelled);
+            self.cancel_task_for(child, CancelReason::OwnerUnwound);
         }
         // Root supervisors the task started are structured children too.
         self.stop_owned_supervisors(task);
@@ -3152,6 +3208,11 @@ impl Scheduler {
                     self.emit(parent, TaskEventKind::Woken, Some(task), true);
                 }
                 TaskOutcome::Cancelled => {
+                    let cancel = scope::CancelInfo {
+                        reason: self.tasks.get(&task).and_then(|record| record.cancel.reason),
+                        inherited: self.cancellation_word(task),
+                    };
+                    self.note_cancel(parent, cancel);
                     self.cancel_waiting_parent(parent, TaskOutcome::Cancelled);
                 }
                 TaskOutcome::Defected { .. } | TaskOutcome::StackOverflow { .. } => {
@@ -3603,6 +3664,7 @@ pub unsafe extern "C" fn chimi_scheduler_execute_with_config(
     };
     // The outcome's value passes to the caller; the scheduler releases
     // every other value when it is dropped below.
+    let cancellation = scheduler.cancellation_word(root);
     scheduler.hand_out_outcome_value(root, outcome);
     match outcome {
         TaskOutcome::Succeeded(value) => SchedulerOutcome {
@@ -3613,7 +3675,7 @@ pub unsafe extern "C" fn chimi_scheduler_execute_with_config(
         },
         TaskOutcome::Cancelled => SchedulerOutcome {
             state: ChimiFiberState::Cancelled as u32,
-            value: 0,
+            value: cancellation,
             origin: 0,
             defect_code: 0,
         },
@@ -3911,6 +3973,43 @@ mod tests {
         scheduler.cancel(None, task).expect("cancel");
         assert!(scheduler.shards.no_jobs());
         assert_eq!(scheduler.tasks[&task].phase, TaskPhase::Terminal(TaskOutcome::Cancelled));
+    }
+
+    /// Rejects a cancellation that forgets or overwrites its reason, a resume
+    /// that reports one without cancelling, and an inherited cancellation
+    /// word that outlives the record it belongs to.
+    #[test]
+    fn a_cancellation_keeps_its_first_reason_and_drops_a_released_word() {
+        let _fixture = FIXTURE_LOCK.lock().expect("fixture lock");
+        let mut scheduler = Scheduler::with_carriers(64 * 1024, TraceMode::Off, 1);
+        let decided = start_parked(&mut scheduler);
+        scheduler
+            .cancel_for(None, decided, CancelReason::Decided)
+            .expect("cancel");
+        assert_eq!(scheduler.tasks[&decided].cancel.reason, Some(CancelReason::Decided));
+        assert_eq!(scheduler.tasks[&decided].phase, TaskPhase::Terminal(TaskOutcome::Cancelled));
+
+        let waiting = start_parked(&mut scheduler);
+        let shutdown = scope::CancelInfo { reason: Some(CancelReason::Shutdown), inherited: 0 };
+        scheduler.note_cancel(waiting, shutdown);
+        scheduler.note_cancel(
+            waiting,
+            scope::CancelInfo { reason: Some(CancelReason::Requested), inherited: 5 },
+        );
+        assert_eq!(scheduler.tasks[&waiting].cancel, shutdown);
+        assert_eq!(
+            scheduler.resume_cancel(waiting, ChimiFiberCommand::Resume),
+            scope::CancelInfo::default()
+        );
+        assert_eq!(scheduler.resume_cancel(waiting, ChimiFiberCommand::Cancel), shutdown);
+
+        scheduler.task_values.insert(decided, TaskValue::Cancellation(77));
+        assert_eq!(scheduler.cancellation_word(decided), 77);
+        scheduler.tasks.get_mut(&waiting).expect("waiting").cancel.inherited = 77;
+        scheduler.release_task(decided).expect("release");
+        assert_eq!(scheduler.tasks[&waiting].cancel.inherited, 0);
+        assert_eq!(scheduler.cancellation_word(decided), 0);
+        scheduler.cancel(None, waiting).expect("cancel");
     }
 
     thread_local! {

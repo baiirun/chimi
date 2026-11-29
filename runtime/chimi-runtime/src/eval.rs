@@ -33,7 +33,10 @@ use crate::heap::values::{
     new_control, new_environment, new_value, new_value_slots, pointer_value, range_value, requirement_slots,
     text_value,
 };
-use crate::intrinsics::causes::{cause_derived, control_with_cause, matched_cause_value, with_stored_cause};
+use crate::intrinsics::causes::{
+    cancellation_cause, cause_derived, control_with_cause, matched_cause_value, with_stored_cause,
+};
+use crate::intrinsics::task_entry::task_reply;
 use crate::intrinsics::decimals;
 use crate::intrinsics::dispatch::invoke_native;
 use crate::scheduler::{self, requires_scheduler};
@@ -138,12 +141,47 @@ unsafe fn cancel_requested(runtime: *const Runtime) -> bool {
     unsafe { ptr::read_volatile(&raw const (*runtime).cancel) != 0 }
 }
 
+/// The cancellation the running fiber unwinds with. After a resume that
+/// cancelled it, the cause names the scheduler's reason, or is the cause of
+/// the child whose cancellation this one continues. Otherwise (the runner's
+/// `--cancel`) the cause is left to be built when read.
+///
 /// # Safety
 /// Runs on a fiber that may allocate.
 #[inline(never)]
 pub(crate) unsafe fn cancelled() -> *mut Control {
+    let (reason, inherited) = scheduler::cancel_reason();
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe {
+        if inherited != 0 {
+            return cancelled_from(inherited);
+        }
+        let control = new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1);
+        if reason != 0 {
+            (*control).cause = cancellation_cause(reason);
+        }
+        control
+    }
+}
+
+/// The cancellation a child ended with, given the word its result came in
+/// (a task result reply's value), as this task's own; a fresh cancellation
+/// when the child left none.
+///
+/// # Safety
+/// Runs on a fiber that may allocate; `word` is 0 or a child's live
+/// cancellation word.
+pub(crate) unsafe fn cancelled_from(word: i64) -> *mut Control {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if word != 0 {
+            let control = task_reply(word);
+            if (*control).kind == ControlKind::CANCEL {
+                return control;
+            }
+        }
+        new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1)
+    }
 }
 
 /// Runs the node `id` in `environment` under `parent`, unless the run was

@@ -28,9 +28,9 @@ use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering};
 
 use super::standard::{defect, shape_defect, success, void_value};
-use crate::heap::layout::{Control, ControlKind, Intrinsic, Runtime, Scheduler, SchedulerRequest, Value, ValueKind};
+use crate::heap::layout::{Control, Intrinsic, Runtime, Scheduler, SchedulerRequest, Value, ValueKind};
 use crate::heap::list;
-use crate::heap::values::{integer_value, new_control};
+use crate::heap::values::integer_value;
 use crate::scheduler;
 
 /// The first stop signal's number, 0 before one arrives. The scheduler
@@ -287,7 +287,7 @@ pub unsafe fn signal_operation(intrinsic: u32, arguments: &[*mut Value], call_no
             let mut request = SchedulerRequest::of(Scheduler::REQUEST_SIGNAL_WAIT);
             request.value = packed as i64;
             if scheduler::request(&mut request) {
-                return new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1);
+                return crate::eval::cancelled();
             }
             match request.status {
                 Scheduler::RESPONSE_OK => return success(integer_value(ValueKind::INTEGER, request.value)),

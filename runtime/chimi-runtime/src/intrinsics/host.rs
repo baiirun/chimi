@@ -20,9 +20,9 @@ use super::input::wait_for;
 use super::standard::{defect, option_value, shape_defect, success};
 use crate::files::{Closed, FileTable};
 use crate::heap::allocator::current_carrier;
-use crate::heap::layout::{AllocationKind, Control, ControlKind, Field, Intrinsic, Value, ValueKind};
+use crate::heap::layout::{AllocationKind, Control, Field, Intrinsic, Value, ValueKind};
 use crate::heap::list;
-use crate::heap::values::{allocate_kind, integer_value, new_control, new_value, text_value};
+use crate::heap::values::{allocate_kind, integer_value, new_value, text_value};
 use crate::pthread_locked::PthreadLocked;
 
 unsafe extern "C" {
@@ -200,7 +200,7 @@ unsafe fn tuple_success(values: &[*mut Value]) -> *mut Control {
 /// Runs on a fiber that may allocate.
 unsafe fn cancelled() -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }
 
 /// A NUL-terminated copy of a Text, freed when dropped.

@@ -42,10 +42,10 @@ use super::standard::{defect, failure, shape_defect, standard_value, success, vo
 use crate::console::{ConsoleQueue, LineState, log_line};
 use crate::heap::allocator::{carrier_count, current_carrier};
 use crate::heap::layout::{
-    Control, ControlKind, Core, Intrinsic, Runtime, Scheduler, SchedulerRequest, StandardConstructor, Value,
+    Control, Core, Intrinsic, Runtime, Scheduler, SchedulerRequest, StandardConstructor, Value,
     ValueKind,
 };
-use crate::heap::values::{integer_value, new_control, text_value};
+use crate::heap::values::{integer_value, text_value};
 use crate::scheduler;
 
 unsafe extern "C" {
@@ -482,7 +482,7 @@ unsafe fn text_bytes<'a>(text: *const Value) -> &'a [u8] {
 /// Runs on a fiber that may allocate.
 unsafe fn cancelled() -> *mut Control {
     // SAFETY: the caller's contract.
-    unsafe { new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1) }
+    unsafe { crate::eval::cancelled() }
 }
 
 /// # Safety

@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use super::clock::{Instant, TimerId, TimerTarget};
 use super::{
     ClockEvent, ClockEventKind, RESPONSE_ERROR, RESPONSE_OK, RESPONSE_PENDING, Scheduler,
-    SchedulerRequest, TaskId, TaskOutcome,
+    SchedulerRequest, TaskId,
 };
 
 /// The `std/signal` signal codes, 1 to `USER_SIGNAL_CODES`; code `n` is
@@ -323,7 +323,7 @@ impl Scheduler {
         // Cancelled like any task (scope-owned-resources.md): a `main` inside
         // `Resource.scoped` runs its releases masked before it ends. The
         // runner ends the program at once on a second signal.
-        self.cancel_task(root, TaskOutcome::Cancelled);
+        self.cancel_task_for(root, super::CancelReason::Shutdown);
     }
 
     /// True when a stalled real-clock run should wait for a signal instead

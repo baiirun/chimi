@@ -23,6 +23,10 @@ unsafe extern "C" {
     /// scope inside it; chimi-runtime-standalone defines a stand-in
     /// returning 1 for a program linked without the scheduler.
     fn chimi_fiber_cancel_is_terminal() -> u32;
+    /// Why the running fiber's latest resume cancelled it, and the word of
+    /// the child whose cancellation it continues (chimi_fiber.h); the
+    /// stand-in returns 0.
+    fn chimi_fiber_cancel_reason(inherited: *mut i64) -> u32;
 }
 
 /// Whether the program starts the scheduler; without it, a request has no
@@ -78,6 +82,16 @@ pub unsafe fn request(request: &mut SchedulerRequest) -> bool {
 pub unsafe fn process_request(request: &mut ProcessRequest) -> bool {
     // SAFETY: the caller's contract.
     unsafe { serve((request as *mut ProcessRequest).cast()) == Scheduler::FIBER_CANCEL }
+}
+
+/// Why the running fiber's latest resume cancelled it: the scheduler's
+/// reason code (0 for none) and the result word of the child whose
+/// cancellation it continues (0 for none).
+pub fn cancel_reason() -> (u32, i64) {
+    let mut inherited = 0;
+    // SAFETY: reads the running fiber's resume state into a local.
+    let reason = unsafe { chimi_fiber_cancel_reason(&mut inherited) };
+    (reason, inherited)
 }
 
 /// Whether the running task's cancellation is its own end.
