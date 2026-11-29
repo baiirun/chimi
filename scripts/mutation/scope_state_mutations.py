@@ -1,0 +1,45 @@
+"""Mutants of a scope entry's single state value (CHI-221): armed, draining,
+fired, delivered, with the deadline timer held only while not yet fired.
+
+Run: scripts/mutation/mutate.py scripts/mutation/scope_state_mutations.py
+Results: scripts/mutation/scope_state_results.txt.
+"""
+
+CRATE = "runtime/chimi-fiber"
+
+P = "src/scheduler/scope.rs"
+
+
+def m(name, old, new):
+    return dict(name=name, file=P, edits=[(old, new)], targets=["lib"], filter="")
+
+
+MUTATIONS = [
+    m("a delivered scope no longer counts as fired",
+      "        matches!(self, Self::Fired | Self::Delivered)",
+      "        matches!(self, Self::Fired)"),
+    m("leaving a draining scope does not wait for its children",
+      "        !matches!(self, Self::Armed { .. })",
+      "        matches!(self, Self::Fired | Self::Delivered)"),
+    m("cancelling a scope's children leaves it armed",
+      "            record.scopes[index].state = ScopeState::Draining { timer };",
+      "            record.scopes[index].state = ScopeState::Armed { timer };"),
+    m("a draining scope loses its deadline timer",
+      "            record.scopes[index].state = ScopeState::Draining { timer };",
+      "            let _ = timer;\n            record.scopes[index].state = ScopeState::Draining { timer: None };"),
+    m("a fired timer stays armed",
+      "            Self::Armed { timer } | Self::Draining { timer } => *timer = None,",
+      "            Self::Armed { .. } | Self::Draining { .. } => {}"),
+    m("an entered scope arms no timer",
+      "        record.scopes.last_mut().expect(\"pushed entry\").state = ScopeState::Armed { timer: Some(timer) };",
+      "        let _ = timer;"),
+    m("a delivered cancellation does not stop a second one",
+      "        if open.iter().any(|entry| entry.state == ScopeState::Delivered) {",
+      "        if false {"),
+    m("leaving a delivered scope says nothing was delivered",
+      "            delivered: entry.state == ScopeState::Delivered,",
+      "            delivered: false,"),
+    m("a bare park is not withdrawable",
+      "        BARE_PARK | super::REQUEST_TIMER_SLEEP_UNTIL",
+      "        super::REQUEST_TIMER_SLEEP_UNTIL"),
+]
