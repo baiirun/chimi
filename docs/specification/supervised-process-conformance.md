@@ -231,7 +231,7 @@ The runner outcome line. For `success` and `expected_failure` the line must
 match byte for byte, for example:
 
 ```json
-{"schema":"chimi.runtime.v1","outcome":"success","value":{"type":"PoolResult","fields":{"a":3,"b":30,"c":300,"stale":99,"rejected":1}}}
+{"schema":"chimi.runtime.v2","outcome":"success","value":{"type":"PoolResult","fields":{"a":3,"b":30,"c":300,"stale":99,"rejected":1}}}
 ```
 
 For a `defect`, the file holds the two compared fields, `outcome` and
@@ -1047,7 +1047,7 @@ pub fn main() -> PoolResult needs { clock: Clock } {
 Exit code 0, and this outcome line:
 
 ```json
-{"schema":"chimi.runtime.v1","outcome":"success","value":{"type":"PoolResult","fields":{"a":3,"b":30,"c":300,"stale":99,"rejected":1}}}
+{"schema":"chimi.runtime.v2","outcome":"success","value":{"type":"PoolResult","fields":{"a":3,"b":30,"c":300,"stale":99,"rejected":1}}}
 ```
 
 - `a = 3` and `c = 300`: the peers kept their state across B's defect.

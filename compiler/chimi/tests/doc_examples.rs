@@ -247,7 +247,7 @@ fn run_unguarded(document: &str, source: &str) -> Result<String, String> {
     match &report.outcome {
         ExecutionOutcome::Success(_) => Ok(line
             .trim_end()
-            .strip_prefix(r#"{"schema":"chimi.runtime.v1","outcome":"success","value":"#)
+            .strip_prefix(r#"{"schema":"chimi.runtime.v2","outcome":"success","value":"#)
             .and_then(|rest| rest.strip_suffix('}'))
             .unwrap_or_else(|| panic!("unexpected success outcome line: {line}"))
             .to_owned()),

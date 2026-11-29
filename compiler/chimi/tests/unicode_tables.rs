@@ -219,7 +219,7 @@ fn grapheme_break_test_program() -> (String, String) {
         calls.concat(),
     );
     let expected = format!(
-        "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":\"{}\"}}\n",
+        "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":\"{}\"}}\n",
         expected_lines.join("\\n")
     );
     (program, expected)

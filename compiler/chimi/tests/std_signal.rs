@@ -133,7 +133,7 @@ fn run_virtual(name: &str, body: &str, signals: &[&str]) -> Run {
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 // ----- Virtual clock ----------------------------------------------------------

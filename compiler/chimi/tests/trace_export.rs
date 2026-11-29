@@ -279,7 +279,7 @@ fn a_trace_without_event_times_is_refused() {
     let trace = directory.join("old.jsonl");
     std::fs::write(
         &trace,
-        "{\"schema\":\"chimi.runtime.v1\",\"event\":\"computation_started\",\"sequence\":0,\
+        "{\"schema\":\"chimi.runtime.v2\",\"event\":\"computation_started\",\"sequence\":0,\
          \"computation\":\"main\",\"execution_id\":\"x\",\"span_id\":1,\"parent_span_id\":null,\
          \"core_node_id\":0,\"origin_id\":0,\"semantic_id\":0,\"file_id\":0,\"source_start\":0,\
          \"source_end\":0,\"operation\":\"computation\",\"attributes\":{}}\n",
@@ -305,7 +305,7 @@ fn event(
     attributes: &str,
 ) -> String {
     format!(
-        "{{\"schema\":\"chimi.runtime.v1\",\"event\":\"{event}\",\"sequence\":{sequence},\
+        "{{\"schema\":\"chimi.runtime.v2\",\"event\":\"{event}\",\"sequence\":{sequence},\
          \"computation\":\"main\",\"execution_id\":\"x\",\"span_id\":{span},\
          \"parent_span_id\":{parent},\"core_node_id\":0,\"origin_id\":0,\"semantic_id\":0,\
          \"file_id\":0,\"source_start\":0,\"source_end\":0,\"operation\":\"{operation}\",\
@@ -450,7 +450,7 @@ fn a_process_body_is_a_span_tagged_with_its_incarnation() {
     let trace = directory.join("trace.jsonl");
     let process = |event: &str, sequence: u32, extra: &str, attributes: &str| {
         format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"event\":\"{event}\",\"sequence\":{sequence},\
+            "{{\"schema\":\"chimi.runtime.v2\",\"event\":\"{event}\",\"sequence\":{sequence},\
              \"computation\":\"main\",\"execution_id\":\"x\",{extra}\"incarnation_id\":2,\
              \"attributes\":{{{attributes}}}}}\n"
         )

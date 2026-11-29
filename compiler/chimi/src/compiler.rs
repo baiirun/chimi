@@ -3293,13 +3293,13 @@ pub fn main(counts: Map<Text, Int>) -> Map<Text, Int> { Map.put(counts, \"key\",
                 .unwrap()
                 .with_application_arguments(["-"])
                 .with_standard_input(concat!(
-                    "{\"schema\":\"chimi.runtime.v1\",\"event\":\"operation_completed\",",
+                    "{\"schema\":\"chimi.runtime.v2\",\"event\":\"operation_completed\",",
                     "\"sequence\":0,\"execution_id\":\"example\",\"computation\":\"main\",",
                     "\"operation\":\"call\"}\n",
-                    "{\"schema\":\"chimi.runtime.v1\",\"event\":\"dependency_called\",",
+                    "{\"schema\":\"chimi.runtime.v2\",\"event\":\"dependency_called\",",
                     "\"sequence\":1,\"execution_id\":\"example\",\"computation\":\"main\",",
                     "\"attributes\":{\"requirement\":\"payment\",\"method\":\"charge\"}}\n",
-                    "{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":42}\n",
+                    "{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":42}\n",
                 )),
         )
         .expect("trace summary executes through ordinary Chimi code");

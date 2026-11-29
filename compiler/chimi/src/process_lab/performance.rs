@@ -630,7 +630,7 @@ impl Workload {
     fn run(&self, run: &Run, argument: &str, expected: u64) -> Result<Finished, String> {
         let finished = self.invoke(run, Some(argument))?;
         let outcome = format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{expected}}}"
+            "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{expected}}}"
         );
         if finished.1.trim_end() != outcome {
             return Err(format!(
@@ -999,7 +999,7 @@ mod tests {
 
     fn event(name: &str, time: u64) -> String {
         format!(
-            "{{\"schema\":\"chimi.runtime.v1\",\"event\":\"{name}\",\"sequence\":1,\"attributes\":{{\"time_ns\":{time},\"cause\":null}}}}\n"
+            "{{\"schema\":\"chimi.runtime.v2\",\"event\":\"{name}\",\"sequence\":1,\"attributes\":{{\"time_ns\":{time},\"cause\":null}}}}\n"
         )
     }
 

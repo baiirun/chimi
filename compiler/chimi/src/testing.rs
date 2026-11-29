@@ -154,7 +154,7 @@ pub struct RunOptions {
     pub trace: Option<TraceOutput>,
 }
 
-/// Where a traced run writes each test's `chimi.runtime.v1` telemetry: one
+/// Where a traced run writes each test's `chimi.runtime.v2` telemetry: one
 /// JSON Lines file per test in `directory`.
 #[derive(Clone, Debug)]
 pub struct TraceOutput {
@@ -614,7 +614,7 @@ fn read_in_background(
     receiver
 }
 
-/// Reads a `chimi.runtime.v1` outcome record that a test process wrote, and
+/// Reads a `chimi.runtime.v2` outcome record that a test process wrote, and
 /// whether the test drew from its `random` provider.
 #[cfg(feature = "native-backend")]
 fn native_outcome(text: &str) -> Option<(RawOutcome, bool)> {

@@ -95,13 +95,13 @@ fn run_virtual(name: &str, body: &str) -> Run {
 
 fn failure(variant: &str, at_ms: i64) -> String {
     format!(
-        "{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"expected_failure\",\"error\":\
+        "{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"expected_failure\",\"error\":\
          {{\"type\":\"JobError\",\"variant\":\"{variant}\",\"fields\":{{\"at_ms\":{at_ms}}}}}}}\n"
     )
 }
 
 fn success(value: &str) -> String {
-    format!("{{\"schema\":\"chimi.runtime.v1\",\"outcome\":\"success\",\"value\":{value}}}\n")
+    format!("{{\"schema\":\"chimi.runtime.v2\",\"outcome\":\"success\",\"value\":{value}}}\n")
 }
 
 fn type_project(source: &str) -> chimi::TypeReport {
