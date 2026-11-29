@@ -14,7 +14,7 @@
 use core::ffi::{c_char, c_void};
 use core::ptr;
 
-use super::capabilities::chimi_runtime_transfer_to_child_v1;
+use super::capabilities::transfer_result_to_parent;
 use super::causes::{cause_without_values, control_with_cause};
 use super::standard::{defect, defect_with};
 use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled, chimi_runtime_invoke_v1, take_spans};
@@ -24,7 +24,7 @@ use crate::heap::layout::{
     AllocationKind, CHILD_RESULT_TAG, Control, ControlKind, Environment, FRAGMENT_ROOTS, FiberResult, HeapStatus, ProcessRequest,
     ProcessSpecContext, Runtime, RuntimeFragment, Scheduler, SchedulerOutcome, TaskContext, Value, ValueKind,
 };
-use crate::heap::values::{new_environment, new_value};
+use crate::heap::values::{new_control, new_environment, new_value};
 use crate::scheduler;
 use crate::scheduler_reports::{chimi_runtime_capability_violation_of_v1, chimi_runtime_with_process_defect_v1};
 use crate::telemetry::chimi_trace_process_body_v1;
@@ -172,10 +172,7 @@ pub unsafe extern "C" fn chimi_runtime_task_entry_v1(raw_context: *mut c_void) -
         let roots = [(*control).value, (*control).cause];
         if matches!(kind, ControlKind::SUCCESS | ControlKind::FAILURE) {
             let mut cancelled_meanwhile = false;
-            let transferred = roots.iter().filter(|root| !root.is_null()).all(|&root| {
-                chimi_runtime_transfer_to_child_v1(root, parent, &mut cancelled_meanwhile)
-            });
-            if !transferred {
+            if !transfer_result_to_parent(&roots, parent, &mut cancelled_meanwhile) {
                 control = if cancelled_meanwhile {
                     cancelled()
                 } else {
@@ -266,7 +263,9 @@ unsafe fn root_control(runtime: *mut Runtime, outcome: &SchedulerOutcome) -> *mu
             if outcome.value != 0 && outcome.value & CHILD_RESULT_TAG == 0 {
                 return outcome.value as *mut Control;
             }
-            return cancelled();
+            // The host thread's resume state belongs to whichever fiber ran
+            // last, so it says nothing about the root.
+            return new_control(ControlKind::CANCEL, ptr::null_mut(), ptr::null(), -1);
         }
         // A positive code is a task's result word. A negative code is one the
         // scheduler made, for example when nothing can run and the root is

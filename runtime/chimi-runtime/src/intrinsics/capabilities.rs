@@ -130,17 +130,17 @@ impl CapabilityTransfer {
         }
     }
 
-    /// Walks the graph under `root`; false when a transfer request fails,
+    /// Walks the graphs under `roots`; false when a transfer request fails,
     /// or when the task is cancelled meanwhile (`cancelled` is then set).
     /// The walk's probes count on the carrier it ends on, since a transfer
     /// request can move the task to another carrier.
     ///
     /// # Safety
-    /// Runs on a fiber; `root` is live.
-    unsafe fn walk(&mut self, root: *mut Value) -> bool {
+    /// Runs on a fiber; each root is null or live.
+    unsafe fn walk(&mut self, roots: &[*mut Value]) -> bool {
         let mut probes = 0;
         // SAFETY: the caller's contract; `self` outlives the walk.
-        let transferred = unsafe { transfer::captures((self as *mut Self).cast(), root, &mut probes) };
+        let transferred = unsafe { transfer::captures((self as *mut Self).cast(), roots, &mut probes) };
         // SAFETY: the running carrier is this thread's.
         unsafe {
             let carrier = current_carrier();
@@ -187,7 +187,23 @@ pub unsafe extern "C" fn chimi_runtime_transfer_to_child_v1(root: *mut Value, ch
     let mut transfer = CapabilityTransfer::new(child, false);
     // SAFETY: the caller's contract.
     unsafe {
-        let transferred = transfer.walk(root);
+        let transferred = transfer.walk(&[root]);
+        *cancelled = transfer.cancelled;
+        transferred
+    }
+}
+
+/// Transfers the exclusive capabilities under a task result's `roots` (its
+/// value and its cause, which may share parts) to the parent task
+/// `parent`, in one walk; as [`chimi_runtime_transfer_to_child_v1`].
+///
+/// # Safety
+/// Runs on a fiber; each root is null or live, and `cancelled` writable.
+pub(crate) unsafe fn transfer_result_to_parent(roots: &[*mut Value], parent: u64, cancelled: &mut bool) -> bool {
+    let mut transfer = CapabilityTransfer::new(parent, false);
+    // SAFETY: the caller's contract.
+    unsafe {
+        let transferred = transfer.walk(roots);
         *cancelled = transfer.cancelled;
         transferred
     }
@@ -202,7 +218,7 @@ pub unsafe extern "C" fn chimi_runtime_transfer_to_child_v1(root: *mut Value, ch
 pub(crate) unsafe fn carried_capabilities(root: *mut Value) -> (*mut CarriedCapability, usize, usize) {
     let mut carried = CapabilityTransfer::new(0, true);
     // SAFETY: the caller's contract.
-    unsafe { carried.walk(root) };
+    unsafe { carried.walk(&[root]) };
     (carried.carried, carried.carried_count, carried.managed_count)
 }
 

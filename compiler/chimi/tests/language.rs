@@ -1925,6 +1925,62 @@ pub fn main() -> Text {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
+/// A child's failure whose cause took a context frame holds the failure
+/// value twice, once as the value and once as the cause's payload. Rejects a
+/// result transfer that hands the Receiver in it to the parent twice, which
+/// ends the program with a channel capability violation instead of the
+/// outcome it has without the frame.
+#[test]
+fn a_failure_with_a_cause_hands_its_receiver_to_the_parent_once() {
+    let scratch = scratch_directory("cause-carries-receiver");
+    let path = scratch.join("main.chimi");
+    std::fs::write(
+        &path,
+        r#"import std/cause as Cause
+import std/channel as Channel
+import std/channel.{Receive}
+import std/result as Result
+import std/result.{Result}
+import std/task as Task
+
+enum Handoff {
+  Carry(receiver: Channel.Receiver<Int>)
+}
+
+fn hand() -> Int {
+  let channel = Channel.bounded(1)
+  Channel.send(channel.sender, 5)
+  Failure(Handoff.Carry(channel.receiver))
+}
+
+pub fn main() -> Int {
+  let child = Task.start(fn() -> Int { hand |> Cause.context("handing over") })
+  case Result.capture(fn() { Task.result(child) }) {
+    Result.Ok(value) -> value
+    Result.Err(Handoff.Carry(receiver)) -> {
+      let got = Channel.receive(receiver)
+      case got {
+        Receive.Received(value) -> value
+        Receive.Drained -> 0
+      }
+    }
+    Result.Err(_) -> -1
+  }
+}
+"#,
+    )
+    .unwrap();
+    let outcome = native_outcome(&scratch, &path);
+    // The same program without the context frame ends this way too.
+    assert!(
+        outcome.ends_with(
+            "\"outcome\":\"expected_failure\",\"error\":{\"type\":\"ChannelError\",\"variant\":\"Aborted\",\"fields\":{}}}"
+        ),
+        "{outcome}"
+    );
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
 // N23
 #[test]
 fn float_literal_patterns_are_rejected() {

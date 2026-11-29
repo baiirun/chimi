@@ -233,19 +233,22 @@ unsafe fn walk_part(part: Part, pointer: *mut c_void, pending: &mut Pending) {
     }
 }
 
-/// Hands every capability reachable from `root` on for `transfer`, stopping
+/// Hands every capability reachable from `roots` on for `transfer`, stopping
 /// at the first hand-off that fails. False when one failed. Adds the visited
 /// set's probes to `probes`, which the caller folds into the carrier it ends
 /// on: a hand-off can switch fibers, so the carrier the walk started on may
 /// not be the one it ends on.
 ///
 /// # Safety
-/// `root` is null or a live value whose graph the current task may read;
-/// `transfer` is the caller's `CapabilityTransfer`.
-pub unsafe fn captures(transfer: *mut c_void, root: *mut Value, probes: &mut u64) -> bool {
+/// Each of `roots` is null or a live value whose graph the current task may
+/// read; `transfer` is the caller's `CapabilityTransfer`. One visited set
+/// covers every root, so a part they share is handed on once.
+pub unsafe fn captures(transfer: *mut c_void, roots: &[*mut Value], probes: &mut u64) -> bool {
     let mut visited = Visited { slots: Vec::new(), count: 0 };
     let mut pending = Pending(Vec::new());
-    pending.push(Part::Value, root);
+    for &root in roots.iter().rev() {
+        pending.push(Part::Value, root);
+    }
     let mut transferred = true;
     while transferred {
         let Some((part, pointer)) = pending.0.pop() else { break };
