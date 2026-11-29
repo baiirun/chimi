@@ -1,5 +1,6 @@
 //! The parts of the native runtime written in Rust that every program links,
-//! behind the C ABI that `runtime.c` calls (CHI-305), and the models the
+//! behind the C ABI that `runtime.c`, the compiled program and the C test
+//! harnesses call (CHI-305), and the models the
 //! compiler shares with it. It is `no_std` plus `alloc`: a program without
 //! the scheduler links it through `chimi-runtime-standalone`, which supplies
 //! the allocator and panic handler, one with the scheduler links it inside
@@ -62,7 +63,6 @@ pub mod json;
 pub mod metrics;
 mod metrics_abi;
 pub mod random;
-mod random_abi;
 mod serialized;
 pub use serialized::note_exiting;
 #[cfg(all(feature = "runtime-c", unix))]

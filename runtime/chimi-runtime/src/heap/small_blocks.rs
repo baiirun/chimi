@@ -3,7 +3,7 @@
 //! a message or a pass allocates and frees many small blocks and the system
 //! allocator dominated their cost. Each list keeps at most
 //! `SMALL_BLOCK_CACHE` blocks, so the cache is bounded. Each carrier has one,
-//! in its `Carrier` record in `runtime.c`; the blocks themselves come from
+//! in its `Carrier` record; the blocks themselves come from
 //! and go back to the C library, so a sanitizer still sees every one.
 
 use core::ptr;

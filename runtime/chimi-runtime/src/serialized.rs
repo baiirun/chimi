@@ -1,6 +1,7 @@
-//! State that only the holder of one of `runtime.c`'s locks touches. A spin
-//! lock built on atomics would hide the calls' ordering from ThreadSanitizer,
-//! so the C side holds a pthread mutex around every call that reaches it.
+//! State that only the holder of a caller's own lock touches (the binding
+//! handle lock in `intrinsics/binding_calls.rs`). A spin lock built on
+//! atomics would hide the calls' ordering from ThreadSanitizer, so the caller
+//! holds a pthread mutex around every call that reaches it.
 //! State that Rust code reaches on its own takes a pthread mutex here instead
 //! ([`crate::pthread_locked`]).
 //!
@@ -49,7 +50,7 @@ impl<T> Serialized<T> {
     }
 
     /// # Safety
-    /// The caller holds the `runtime.c` lock that guards this value, and
+    /// The caller holds the lock that guards this value, and
     /// `body` does not reenter it.
     pub(crate) unsafe fn with<R>(&self, body: impl FnOnce(&mut T) -> R) -> R {
         if self.busy.swap(true, Ordering::Acquire) && !EXITING.load(Ordering::Relaxed) {

@@ -1,5 +1,6 @@
-//! The C view of [`super::map`] and [`super::compare`]: `runtime.c`'s Map
-//! and Set intrinsics, `==`, `<` and `Order.compare` call these.
+//! The C view of [`super::map`] and [`super::compare`]: the white-box C test
+//! harnesses (`runtime_harness.h`) call these, while the runtime itself calls
+//! those modules directly.
 
 use core::ffi::c_char;
 use core::ptr;

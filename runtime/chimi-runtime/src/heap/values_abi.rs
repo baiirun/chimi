@@ -1,5 +1,6 @@
-//! The C view of [`super::values`]: `runtime.c`'s builders call these on
-//! the running fiber.
+//! The C view of [`super::values`]: the white-box C test harnesses
+//! (`runtime_harness.h`) call these, while the runtime itself calls
+//! [`super::values`] directly.
 
 use core::ffi::{c_char, c_void};
 
@@ -31,16 +32,6 @@ pub unsafe extern "C" fn chimi_control_new_v1(
     unsafe { values::new_control(kind, value, message, node) }
 }
 
-/// [`values::new_value_slots`].
-///
-/// # Safety
-/// As for `new_value_slots`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_value_slots_new_v1(count: u32) -> *mut *mut Value {
-    // SAFETY: the caller's contract.
-    unsafe { values::new_value_slots(count) }
-}
-
 /// [`values::clone_value_slots`].
 ///
 /// # Safety
@@ -49,16 +40,6 @@ pub unsafe extern "C" fn chimi_value_slots_new_v1(count: u32) -> *mut *mut Value
 pub unsafe extern "C" fn chimi_value_slots_clone_v1(source: *const *mut Value, count: u32) -> *mut *mut Value {
     // SAFETY: the caller's contract.
     unsafe { values::clone_value_slots(source, count) }
-}
-
-/// [`values::new_environment`].
-///
-/// # Safety
-/// As for `new_environment`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_environment_new_v1(local_count: u32) -> *mut Environment {
-    // SAFETY: the caller's contract.
-    unsafe { values::new_environment(local_count) }
 }
 
 /// [`values::clone_environment`].
@@ -73,16 +54,6 @@ pub unsafe extern "C" fn chimi_environment_clone_v1(
 ) -> *mut Environment {
     // SAFETY: the caller's contract.
     unsafe { values::clone_environment(source, locals, requirements) }
-}
-
-/// [`values::capture_requirements`].
-///
-/// # Safety
-/// As for `capture_requirements`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_environment_capture_requirements_v1(source: *const Environment) -> *mut Environment {
-    // SAFETY: the caller's contract.
-    unsafe { values::capture_requirements(source) }
 }
 
 /// [`values::integer_value`].

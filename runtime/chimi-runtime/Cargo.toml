@@ -10,8 +10,8 @@ doctest = false
 
 [features]
 # The binding packages written in Rust (`src/binding`). They import the
-# handle and wait half of the binding API from `runtime.c`, so only the
-# runtime archives that link with it turn this on: `compiler/chimi/build.rs`
+# binding API that `src/intrinsics/binding_calls.rs` and `binding_values.rs`
+# export, so only the runtime archives that link with them turn this on: `compiler/chimi/build.rs`
 # passes it to its nested builds of the fiber and standalone archives, and
 # nothing in the workspace enables it.
 bindings = ["runtime-c"]

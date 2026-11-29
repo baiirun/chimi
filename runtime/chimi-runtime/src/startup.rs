@@ -190,7 +190,8 @@ pub unsafe extern "C" fn chimi_runtime_parse_runner_v1(
 /// Applies one runner setting; 0, or the usage status after a refusal.
 ///
 /// # Safety
-/// The test count and the random seed are runtime.c's and Rust's.
+/// The test count comes from the program's data and the random seed from
+/// `intrinsics/random_host.rs`.
 unsafe fn runner_setting(
     runtime: &mut Runtime,
     options: &mut RunnerOptions,

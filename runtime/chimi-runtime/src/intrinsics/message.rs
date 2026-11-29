@@ -1,5 +1,5 @@
 //! Defect messages with numbers in them, as `runtime.c`'s `numeric_message`
-//! writes them: in a 256-byte block outside every heap, because a control's
+//! wrote them: in a 256-byte block outside every heap, because a control's
 //! message is not traced and a defect ends its unit of work, and cut at 255
 //! bytes. The numbers are written by hand, as `%` conversions would write
 //! them, so no formatting machinery joins every program.

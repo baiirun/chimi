@@ -1728,7 +1728,7 @@ pub unsafe fn invoke(
     }
 }
 
-/// [`invoke`], for `runtime.c` and the intrinsics that call back.
+/// [`invoke`], for a task's entry and the C test harnesses.
 ///
 /// # Safety
 /// As for [`invoke`].
@@ -1829,7 +1829,7 @@ pub unsafe extern "C" fn chimi_rt_direct_integer_success(runtime: *mut Runtime, 
     }
 }
 
-/// [`begin`] for a node still in `runtime.c`; writes the frame's profile
+/// [`begin`] for a node the C test harnesses run; writes the frame's profile
 /// state to `outer` and returns its span.
 ///
 /// # Safety
@@ -1851,7 +1851,7 @@ pub unsafe extern "C" fn chimi_runtime_node_begin_v1(
     }
 }
 
-/// [`finish`] for a node still in `runtime.c`.
+/// [`finish`] for a node the C test harnesses run.
 ///
 /// # Safety
 /// As for [`finish`], with what [`chimi_runtime_node_begin_v1`] gave.

@@ -1,16 +1,16 @@
 //! The `Duration` model, shared by the type checker's constant checks, the
 //! reference interpreter and the native runtime: a signed 64-bit count of
-//! nanoseconds (`time-and-outcomes.md`, "Duration"). `runtime.c` reaches its
-//! text form and parser through [`crate::duration_abi`]. The arithmetic and
-//! its defect messages are each backend's own (the compiler's `duration.rs`
-//! and `runtime.c`), which `tests/language.rs` compares on a generated set.
+//! nanoseconds (`time-and-outcomes.md`, "Duration"). The C test harnesses reach
+//! its text form through [`crate::duration_abi`]. The arithmetic
+//! and its defect messages are each backend's own (the compiler's
+//! `duration.rs` and this runtime's intrinsics), which `tests/language.rs` compares on a generated set.
 
 use crate::text_buffer::TextBuffer;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Room for the longest text, `-2562047h47m16.854775808s` (25 bytes); with a
-/// NUL it fits the 32-byte buffers `runtime.c` passes.
+/// NUL it fits the 32-byte buffers the C callers pass.
 pub const TEXT_BYTES: usize = 31;
 
 /// [`text`]'s result.

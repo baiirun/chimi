@@ -177,8 +177,8 @@ pub unsafe extern "C" fn chimi_runtime_transfer_capability_v1(transfer: *mut c_v
 
 /// Transfers the exclusive capabilities under `root` to the child task
 /// `child`; false (with `*cancelled` when this task was cancelled
-/// meanwhile) when one cannot move. Task.start calls it, and runtime.c's
-/// task entry for a result.
+/// meanwhile) when one cannot move. Task.start calls it, and the task
+/// entry (`task_entry.rs`) for a result.
 ///
 /// # Safety
 /// Runs on a fiber; `root` is live and `cancelled` writable.

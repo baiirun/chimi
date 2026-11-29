@@ -24,7 +24,7 @@ struct Exponent {
 fn room(length: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     if bytes.try_reserve_exact(length).is_err() {
-        // SAFETY: a function of runtime.c that does not return.
+        // SAFETY: `chimi_runtime_exhausted_memory` does not return.
         unsafe { chimi_runtime_exhausted_memory() }
     }
     bytes
@@ -164,7 +164,7 @@ pub fn canonical_text(text: &[u8]) -> Vec<u8> {
     let positional = number.exponent.order(&Exponent::of(-5)).is_ge() && number.exponent.order(&Exponent::of(21)).is_le();
     let extend = |out: &mut Vec<u8>, bytes: &[u8]| {
         if out.try_reserve(bytes.len()).is_err() {
-            // SAFETY: a function of runtime.c that does not return.
+            // SAFETY: `chimi_runtime_exhausted_memory` does not return.
             unsafe { chimi_runtime_exhausted_memory() }
         }
         out.extend_from_slice(bytes);

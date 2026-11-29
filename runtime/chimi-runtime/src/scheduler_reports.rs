@@ -6,7 +6,8 @@
 //! holds its kernel lock, with no task running there; other carriers and the
 //! stop-signal handler may touch other `Runtime` fields meanwhile, so the
 //! functions write their fields through the raw pointer and never borrow the
-//! whole record. runtime.c reads the messages after the carriers are joined.
+//! whole record. The root task's outcome (`intrinsics/task_entry.rs`) reads
+//! the messages after the carriers are joined.
 
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char, c_void};

@@ -151,7 +151,7 @@ pub(super) fn kernel_harness(scenario: &Scenario, file: &str) -> Result<Option<S
     let archive = crate::backend::native::bundled_fiber_archive()?;
     let mut libraries = vec![archive.into_os_string()];
     // The archive also holds the Rust binding packages, which call the
-    // binding API in `runtime.c`, and a release build can put one in the same
+    // binding API in the Rust runtime, and a release build can put one in the same
     // object as code the harness needs. Drop unreferenced sections, as a
     // program's link does, so their imports go too.
     libraries.push(

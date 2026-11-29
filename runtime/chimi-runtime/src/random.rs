@@ -1,6 +1,6 @@
 //! The `random` provider's generator (testing.md, Randomness): xoshiro256**
-//! seeded through SplitMix64. The interpreter and the native runtime (through
-//! `random_abi.rs`) both draw from it, so a seed draws the same numbers on both
+//! seeded through SplitMix64. The interpreter and the native runtime
+//! (`intrinsics/random_host.rs`) both draw from it, so a seed draws the same numbers on both
 //! backends.
 
 /// One xoshiro256** state.

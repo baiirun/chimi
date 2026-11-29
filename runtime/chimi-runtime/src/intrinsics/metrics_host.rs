@@ -29,7 +29,7 @@ static READING: AtomicBool = AtomicBool::new(false);
 /// When the aggregate began: the run's start, or the first repeat's.
 static STARTED_UNIX_NS: AtomicI64 = AtomicI64::new(0);
 
-/// Notes when the aggregate began; `runtime.c` calls it before `main`
+/// Notes when the aggregate began; the run calls it before `main`
 /// starts.
 #[unsafe(no_mangle)]
 pub extern "C" fn chimi_runtime_metrics_started_v1(start_unix_ns: i64) {
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn chimi_runtime_metrics_add_v1(
 }
 
 /// The metrics document as it stands, whose counts began at
-/// `start_unix_ns`, for `runtime.c` to write at exit and then release with
+/// `start_unix_ns`, for the run to write at exit and then release with
 /// `chimi_text_release_v1`. At exit `main` has ended and the clock is where
 /// its last fiber left it; mid-run, it is the reading fiber's time.
 ///

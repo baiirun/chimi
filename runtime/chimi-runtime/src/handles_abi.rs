@@ -1,6 +1,7 @@
 //! The C view of [`crate::handles`]: the native runtime's binding handle
-//! slots. A handle value may reach tasks on any carrier, so `runtime.c`
-//! makes every call under `binding_handle_lock`. That lock is taken after the scheduler's kernel
+//! slots. A handle value may reach tasks on any carrier, so the binding call
+//! path (`intrinsics/binding_calls.rs`) makes every call under
+//! `chimi_runtime_binding_handle_lock`. That lock is taken after the scheduler's kernel
 //! lock and is never held across a scheduler request or a release; no call
 //! here makes one. A kind is a `const ChimiBindingType *`, a state the
 //! binding's `void *`, and a runner the running `ChimiBindingCall *`, all

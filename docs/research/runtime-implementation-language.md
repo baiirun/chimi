@@ -381,6 +381,8 @@ Each step is one or more PRs. The size and speed gates hold for every step.
    Rust has no `#[thread_local]`), the weak fallbacks, and `chimi_rt_main`.
    The types, layout checks and wrappers that only the C test harnesses use
    moved to `runtime_harness.h`, which the harnesses include.
+   Sixth PR: the C entry points nothing calls any more are deleted, and the
+   runtime's comments name the code that now does each job.
 
 Gates for every step: the stripped size of a program without concurrency
 (345 KB today) grows by at most 50 KB over the step-1 baseline; `loop-bind`,

@@ -1,10 +1,11 @@
-//! The C view of [`super::fragment`]: `runtime.c`'s transfers, tasks and
-//! processes call these with the running carrier.
+//! The C view of [`super::fragment`]: the white-box C test harnesses
+//! (`runtime_harness.h`) call these, while the runtime itself calls
+//! [`super::fragment`] directly.
 
 use core::ffi::c_void;
 
 use super::fragment;
-use super::layout::{AllocationArea, AllocationKind, Carrier, HeapStatus, RuntimeFragment, RuntimeHeap};
+use super::layout::{AllocationKind, Carrier, HeapStatus, RuntimeFragment, RuntimeHeap};
 
 /// [`fragment::copy`].
 ///
@@ -71,26 +72,6 @@ pub unsafe extern "C" fn chimi_fragment_duplicate_v1(
 pub unsafe extern "C" fn chimi_fragment_free_v1(here: *mut Carrier, fragment: *mut RuntimeFragment) {
     // SAFETY: the caller's contract.
     unsafe { fragment::free(here, fragment) }
-}
-
-/// [`fragment::area_release_all`].
-///
-/// # Safety
-/// As for `area_release_all`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_area_release_all_v1(here: *mut Carrier, area: *mut AllocationArea) {
-    // SAFETY: the caller's contract.
-    unsafe { fragment::area_release_all(here, area) }
-}
-
-/// [`fragment::area_free`].
-///
-/// # Safety
-/// As for `area_free`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn chimi_area_free_v1(here: *mut Carrier, area: *mut AllocationArea) {
-    // SAFETY: the caller's contract.
-    unsafe { fragment::area_free(here, area) }
 }
 
 /// [`fragment::heap_create`].

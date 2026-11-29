@@ -66,7 +66,7 @@ impl Stack<'_> {
     fn spill(&mut self, step: Step) {
         if self.spilled.capacity() == 0 {
             if self.spilled.try_reserve(INLINE_STEPS * 2).is_err() {
-                // SAFETY: a function of runtime.c that does not return.
+                // SAFETY: `chimi_runtime_exhausted_memory` does not return.
                 unsafe { chimi_runtime_exhausted_memory() }
             }
             // SAFETY: the first `length` inline steps were written.
@@ -135,7 +135,7 @@ unsafe extern "C" fn field_name_order(left: *const c_void, right: *const c_void)
 unsafe fn fields_by_name(fields: *const Field, length: u32) -> Vec<*const Field> {
     let mut sorted = Vec::new();
     if sorted.try_reserve_exact(length as usize).is_err() {
-        // SAFETY: a function of runtime.c that does not return.
+        // SAFETY: `chimi_runtime_exhausted_memory` does not return.
         unsafe { chimi_runtime_exhausted_memory() }
     }
     // SAFETY: the caller's contract; `sorted` holds `length` pointers.

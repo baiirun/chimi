@@ -1,4 +1,4 @@
-//! Text crossing between Rust and `runtime.c`: a `Text` value's bytes read
+//! Text crossing between Rust and C: a `Text` value's bytes read
 //! as text, which the runtime keeps valid UTF-8 (bytes that are not are a
 //! runtime bug and abort the program), and a text Rust built that C copies.
 

@@ -1,8 +1,8 @@
 //! The `std/decimal` number model, shared by the reference interpreter,
 //! constant evaluation and the native runtime: an exact signed coefficient of
 //! at most 38 decimal digits and a scale from 0 to 38
-//! (`core-data-and-operators.md`, "Decimal"). `runtime.c` reaches it through
-//! [`crate::decimal_abi`]; the defect messages are each caller's own.
+//! (`core-data-and-operators.md`, "Decimal"). The C test harnesses and the
+//! structural compare reach it through [`crate::decimal_abi`]; the defect messages are each caller's own.
 //!
 //! Invariant: no operation rounds unless it takes a [`Rounding`], and none
 //! wraps or saturates. A result outside the range is `None`.
@@ -17,7 +17,7 @@ pub const MAX_SCALE: u32 = 38;
 /// The largest coefficient magnitude: 38 nines.
 const MAX_MAGNITUDE: u128 = 10u128.pow(MAX_SCALE) - 1;
 
-/// Room for a sign, 39 digits and a point; with a NUL it fits `runtime.c`'s
+/// Room for a sign, 39 digits and a point; with a NUL it fits the harness's
 /// `DECIMAL_TEXT_BYTES`, 48.
 pub const TEXT_BYTES: usize = 47;
 

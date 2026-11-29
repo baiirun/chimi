@@ -214,7 +214,7 @@ pub struct InjectedSignal {
 pub const MAX_INJECTED_SIGNALS: usize = 64;
 
 /// `struct ChimiRuntime`: one run's settings and its telemetry state. Rust
-/// reads it to write telemetry events; `runtime.c` builds it.
+/// reads it to write telemetry events; `program_main.rs` builds it.
 #[repr(C)]
 pub struct Runtime {
     pub execution_id: *const c_char,
@@ -1533,7 +1533,7 @@ pub struct RuntimeFragment {
     pub roots: [*mut c_void; FRAGMENT_ROOTS],
 }
 
-/// What `runtime.c` must agree with, each written in the generated block as
+/// What `runtime_harness.h` must agree with, each written in the generated block as
 /// `_Static_assert(<C expression> == <value>, ...)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fact {
@@ -1640,7 +1640,7 @@ macro_rules! facts {
     };
 }
 
-/// Every number the mirrors and `runtime.c` share.
+/// Every number the mirrors and `runtime_harness.h` share.
 pub const LAYOUT: &[Fact] = facts! {
     constant("LIST_BITS" LIST_BITS)
     constant("VALUE_VOID" ValueKind::VOID.0)

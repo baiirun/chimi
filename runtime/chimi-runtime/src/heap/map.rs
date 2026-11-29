@@ -229,7 +229,7 @@ pub unsafe fn entries(root: *const MapNode) -> Vec<*const MapNode> {
             pending_length -= 1;
             node = pending[pending_length];
             if nodes.len() == nodes.capacity() && nodes.try_reserve(nodes.len().max(16)).is_err() {
-                // SAFETY: a function of runtime.c that does not return.
+                // SAFETY: `chimi_runtime_exhausted_memory` does not return.
                 chimi_runtime_exhausted_memory()
             }
             nodes.push(node);
