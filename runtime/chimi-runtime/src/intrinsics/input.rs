@@ -24,7 +24,7 @@ use crate::heap::layout::{
     AllocationScope, Callable, Control, ControlKind, Runtime, Scheduler, SchedulerRequest, StandardConstructor,
     Value, ValueKind,
 };
-use crate::heap::values::{integer_value, new_control, text_value};
+use crate::heap::values::{integer_value, text_value};
 use crate::heap::young;
 use crate::scheduler;
 

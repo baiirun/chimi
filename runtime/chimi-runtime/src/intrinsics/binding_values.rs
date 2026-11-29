@@ -13,9 +13,9 @@ use core::ptr;
 
 use super::host::tuple;
 use super::standard::{boolean_value, defect, defect_with, standard_value, success, void_value};
-use crate::heap::layout::{BindingCall, Control, ControlKind, StandardConstructor, Value, ValueKind};
+use crate::heap::layout::{BindingCall, Control, StandardConstructor, Value, ValueKind};
 use crate::heap::list;
-use crate::heap::values::{integer_value, new_control, text_value};
+use crate::heap::values::{integer_value, text_value};
 
 /// Argument `index` of `call` when it is a `kind`, else null.
 ///

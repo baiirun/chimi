@@ -28,9 +28,9 @@ use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering};
 
 use super::standard::{defect, shape_defect, success, void_value};
-use crate::heap::layout::{Control, ControlKind, Intrinsic, Runtime, Scheduler, SchedulerRequest, Value, ValueKind};
+use crate::heap::layout::{Control, Intrinsic, Runtime, Scheduler, SchedulerRequest, Value, ValueKind};
 use crate::heap::list;
-use crate::heap::values::{integer_value, new_control};
+use crate::heap::values::integer_value;
 use crate::scheduler;
 
 /// The first stop signal's number, 0 before one arrives. The scheduler

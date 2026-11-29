@@ -42,10 +42,10 @@ use super::standard::{defect, failure, shape_defect, standard_value, success, vo
 use crate::console::{ConsoleQueue, LineState, log_line};
 use crate::heap::allocator::{carrier_count, current_carrier};
 use crate::heap::layout::{
-    Control, ControlKind, Core, Intrinsic, Runtime, Scheduler, SchedulerRequest, StandardConstructor, Value,
+    Control, Core, Intrinsic, Runtime, Scheduler, SchedulerRequest, StandardConstructor, Value,
     ValueKind,
 };
-use crate::heap::values::{integer_value, new_control, text_value};
+use crate::heap::values::{integer_value, text_value};
 use crate::scheduler;
 
 unsafe extern "C" {

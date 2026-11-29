@@ -20,9 +20,9 @@ use super::input::wait_for;
 use super::standard::{defect, option_value, shape_defect, success};
 use crate::files::{Closed, FileTable};
 use crate::heap::allocator::current_carrier;
-use crate::heap::layout::{AllocationKind, Control, ControlKind, Field, Intrinsic, Value, ValueKind};
+use crate::heap::layout::{AllocationKind, Control, Field, Intrinsic, Value, ValueKind};
 use crate::heap::list;
-use crate::heap::values::{allocate_kind, integer_value, new_control, new_value, text_value};
+use crate::heap::values::{allocate_kind, integer_value, new_value, text_value};
 use crate::pthread_locked::PthreadLocked;
 
 unsafe extern "C" {
