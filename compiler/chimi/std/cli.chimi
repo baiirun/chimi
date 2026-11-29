@@ -510,9 +510,16 @@ fn completion_words(command: Command) -> List<Text> {
   List.append(List.append(subs, options), builtin)
 }
 
-// `text` in single quotes, for a shell.
+// `text` in single quotes, for Bash, where nothing inside them is special.
 fn quoted(text: Text) -> Text {
   "'${Text.replace(text, "'", "'\\''")}'"
+}
+
+// `text` in single quotes, for Fish, where a backslash and a quote are
+// escaped inside them. Fish expands the value of `-a` and runs the value of
+// `-n`, so those are quoted twice.
+fn fish_quoted(text: Text) -> Text {
+  "'${Text.replace(Text.replace(text, "\\", "\\\\"), "'", "\\'")}'"
 }
 
 // The command's name as part of a shell function name.
@@ -547,13 +554,17 @@ fn bash_completion(command: Command) -> Text {
   }
   let cases = List.map(paths, fn(entry) {
     let (words, each) = entry
-    "    ${quoted(Text.join(words, " "))}) COMPREPLY=($(compgen -W ${quoted(Text.join(completion_words(each), " "))} -- \"$cur\")) ;;"
+    "    ${quoted(Text.join(words, " "))}) words=(${Text.join(List.map(completion_words(each), quoted), " ")}) ;;"
   })
   let lines = List.append(List.append(List.append([
     "${function}() {",
-    "  local cur=\"\${COMP_WORDS[COMP_CWORD]}\" path=${quoted(command.name)} i",
+    "  local cur=\"\${COMP_WORDS[COMP_CWORD]}\" path=${quoted(command.name)} i word words=()",
   ], walk), List.append(["  case \"$path\" in"], cases)), [
     "  esac",
+    "  COMPREPLY=()",
+    "  for word in \"\${words[@]}\"; do",
+    "    [[ \"$word\" == \"$cur\"* ]] && COMPREPLY+=(\"$word\")",
+    "  done",
     "}",
     "complete -o default -F ${function} ${quoted(command.name)}",
   ])
@@ -561,7 +572,7 @@ fn bash_completion(command: Command) -> Text {
 }
 
 fn fish_completion(command: Command) -> Text {
-  let program = quoted(command.name)
+  let program = fish_quoted(command.name)
   let lines = List.flat_map(command_paths(command, []), fn(entry) {
     let (words, each) = entry
     let condition = case words {
@@ -569,26 +580,26 @@ fn fish_completion(command: Command) -> Text {
         True -> " -n __fish_use_subcommand"
         False -> ""
       }
-      _ -> " -n ${quoted("__fish_seen_subcommand_from ${Option.unwrap_or(List.last(words), "")}")}"
+      _ -> " -n ${fish_quoted("__fish_seen_subcommand_from ${fish_quoted(Option.unwrap_or(List.last(words), ""))}")}"
     }
     let subs = List.filter_map(each.args, fn(arg) {
       case is_subcommand(arg.spec) {
-        True -> Some("complete -c ${program}${condition} -f -a ${quoted(arg.spec.name)} -d ${quoted(arg.spec.help)}")
+        True -> Some("complete -c ${program}${condition} -f -a ${fish_quoted(fish_quoted(arg.spec.name))} -d ${fish_quoted(arg.spec.help)}")
         False -> None
       }
     })
     let options = List.flat_map(List.filter(each.args, fn(arg) { is_option(arg.spec) }), fn(arg) {
       let short = case Text.is_empty(arg.spec.short) {
         True -> ""
-        False -> " -s ${arg.spec.short}"
+        False -> " -s ${fish_quoted(arg.spec.short)}"
       }
       let takes = case is_flag(arg.spec) {
         True -> ""
         False -> " -r"
       }
-      let main = "complete -c ${program}${condition} -l ${arg.spec.name}${short}${takes} -d ${quoted(arg.spec.help)}"
+      let main = "complete -c ${program}${condition} -l ${fish_quoted(arg.spec.name)}${short}${takes} -d ${fish_quoted(arg.spec.help)}"
       case arg.spec.kind {
-        Kind.Switch -> [main, "complete -c ${program}${condition} -l no-${arg.spec.name} -d ${quoted(arg.spec.help)}"]
+        Kind.Switch -> [main, "complete -c ${program}${condition} -l ${fish_quoted("no-${arg.spec.name}")} -d ${fish_quoted(arg.spec.help)}"]
         _ -> [main]
       }
     })
@@ -1043,10 +1054,11 @@ fn option_names(spec: Spec) -> List<Text> {
 }
 
 // Whether two specs declare the same argument. A subcommand's command
-// holds functions, which do not compare, so a kind is compared by its tag.
+// holds functions, which do not compare, so a kind is compared by its tag. The
+// variable is left out, so the handle `Cli.env` wrapped reads the same values.
 fn same(left: Spec, right: Spec) -> Bool {
   kind_tag(left.kind) == kind_tag(right.kind)
-    and (left.name, left.short, left.help, left.value, left.env) == (right.name, right.short, right.help, right.value, right.env)
+    and (left.name, left.short, left.help, left.value) == (right.name, right.short, right.help, right.value)
 }
 
 fn kind_tag(kind: Kind) -> Int {

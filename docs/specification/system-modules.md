@@ -588,7 +588,8 @@ Parsing follows getopt and the GNU long-option conventions:
   handle whose name the parsed command does not declare, and on a handle
   that is not the one the command declares by that name (another command's
   `--verbose`); handles are told apart by name and kind, so an option and a
-  positional may share a name.
+  positional may share a name, and the handle `env` wrapped reads the same
+  option as the wrapped one.
 - `usage` lists the summary, the synopsis, the positionals or the
   subcommands with their summaries, and the options with `--help` and
   `--version` last, in two aligned columns. A switch shows as
@@ -621,8 +622,12 @@ Parsing follows getopt and the GNU long-option conventions:
   `_name_complete` and registers it with `complete -o default`, so option
   values and positionals complete as file names; Zsh's is `#compdef name`
   and Bash's script through `bashcompinit`; Fish's is `complete` lines with
-  each option's help. Every name and help text MUST be single-quoted. A
-  program prints it, usually from a `completion` subcommand.
+  each option's help. Every name and help text MUST reach the shell as
+  literal text: single-quoted in Bash, single-quoted with `\` and `'`
+  escaped in Fish (twice where Fish expands or runs the value), and Bash's
+  words are matched against the typed prefix by the script rather than
+  handed to `compgen -W`, which would expand them. A program prints it,
+  usually from a `completion` subcommand.
 
 ### Ending a program with Exit
 
@@ -644,8 +649,8 @@ its own status. The runner recognizes the type by the compiler's marker on
 named `Exit` is an ordinary value. `chimi run` applies it the same way, after
 its event lines.
 
-- Not in this module: defaults from environment variables, abbreviated long
-  options, and shell completion.
+- Not in this module: abbreviated long options, completing an option's
+  values from its parser, and PowerShell completion.
 
 ## Decisions
 

@@ -356,9 +356,52 @@ fn the_bash_completion_offers_the_words_each_command_takes() {
     assert!(scripts[1].starts_with("#compdef tool\nautoload -U +X bashcompinit && bashcompinit\n"));
     assert!(scripts[1].ends_with(&scripts[0]));
     assert!(scripts[2].contains(
-        "complete -c 'tool' -n __fish_use_subcommand -l depth -s d -r -d 'How deep it'\\''s kept'\n"
+        "complete -c 'tool' -n __fish_use_subcommand -l 'depth' -s 'd' -r -d 'How deep it\\'s kept'\n"
     ));
     assert!(scripts[2].contains(
-        "complete -c 'tool' -n '__fish_seen_subcommand_from add' -l no-color -d 'Color it'\n"
+        "complete -c 'tool' -n '__fish_seen_subcommand_from \\'add\\'' -l 'no-color' -d 'Color it'\n"
     ));
+    assert!(scripts[2].contains(
+        "complete -c 'tool' -n __fish_use_subcommand -f -a '\\'list\\'' -d 'List the items'\n"
+    ));
+}
+
+const HOSTILE: &str = r#"import std/cli as Cli.{Exit, Shell}
+import std/io.{Console}
+
+const odd = Cli.flag("x$(touch marker)`touch marker`", "", "ends in a backslash \\")
+const quote = Cli.flag("it's", "", "say 'hi'")
+const tool = Cli.command("tool", "A tool", [Cli.arg(odd), Cli.arg(quote)])
+
+pub fn main(arguments: List<Text>) -> Exit needs { console: Console } {
+  let shell = case arguments {
+    ["fish"] -> Shell.Fish
+    _ -> Shell.Bash
+  }
+  console.write_line(Cli.completion(tool, shell))
+  Exit.Code(0)
+}
+"#;
+
+#[test]
+fn a_completion_script_keeps_every_name_and_help_text_literal() {
+    let scratch = Scratch::new("completion-quoting", HOSTILE);
+    let bash = scratch.native(&["bash"]);
+    assert_eq!(bash.status, Some(0), "{}", bash.stderr);
+    assert_eq!(bash.stdout, scratch.interpreted(&["bash"]).stdout);
+    let offered = bash_completions(&bash.stdout, &[&["tool", "--"], &["tool", "--x"]]);
+    assert_eq!(
+        offered,
+        [
+            "--x$(touch marker)`touch marker` --it's --help",
+            "--x$(touch marker)`touch marker`",
+        ]
+    );
+    assert!(!std::env::current_dir().unwrap().join("marker").exists());
+    let fish = scratch.native(&["fish"]);
+    assert_eq!(fish.stdout, scratch.interpreted(&["fish"]).stdout);
+    assert!(fish.stdout.contains(
+        "complete -c 'tool' -l 'x$(touch marker)`touch marker`' -d 'ends in a backslash \\\\'\n"
+    ));
+    assert!(fish.stdout.contains("complete -c 'tool' -l 'it\\'s' -d 'say \\'hi\\''\n"));
 }

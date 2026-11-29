@@ -17,9 +17,11 @@ def parsing(name, edits, file=MODULE):
                 filter="standard_tests_pass_on_both_backends")
 
 
-def completing(name, edits):
-    return dict(name=name, file=MODULE, edits=edits, targets=["std_cli"],
-                filter="the_bash_completion_offers_the_words_each_command_takes")
+def completing(name, edits, test="the_bash_completion_offers_the_words_each_command_takes"):
+    return dict(name=name, file=MODULE, edits=edits, targets=["std_cli"], filter=test)
+
+
+QUOTING = "a_completion_script_keeps_every_name_and_help_text_literal"
 
 
 MUTATIONS = [
@@ -67,7 +69,15 @@ MUTATIONS = [
     completing("zsh does not load bashcompinit", [
         ('\\nautoload -U +X bashcompinit && bashcompinit\\n', "\\n")]),
     completing("fish has no --no- form", [
-        ('        Kind.Switch -> [main, "complete -c ${program}${condition} -l no-${arg.spec.name} -d ${quoted(arg.spec.help)}"]\n', "")]),
+        ('        Kind.Switch -> [main, "complete -c ${program}${condition} -l ${fish_quoted("no-${arg.spec.name}")} -d ${fish_quoted(arg.spec.help)}"]\n', "")]),
     completing("fish options take no value", [
         ('        False -> " -r"', '        False -> ""')]),
+    completing("fish leaves a backslash unescaped", [
+        ('Text.replace(Text.replace(text, "\\\\", "\\\\\\\\"), "\'", "\\\\\'")', 'Text.replace(text, "\'", "\\\\\'")')], QUOTING),
+    completing("bash hands its words to compgen", [
+        ('    "  for word in \\"\\${words[@]}\\"; do",\n    "    [[ \\"$word\\" == \\"$cur\\"* ]] && COMPREPLY+=(\\"$word\\")",\n    "  done",\n',
+         '    "  COMPREPLY=($(compgen -W \\"\\${words[*]}\\" -- \\"$cur\\"))",\n')], QUOTING),
+    parsing("get refuses the handle Cli.env wrapped", [
+        ("    and (left.name, left.short, left.help, left.value) == (right.name, right.short, right.help, right.value)",
+         "    and (left.name, left.short, left.help, left.value, left.env) == (right.name, right.short, right.help, right.value, right.env)")]),
 ]
