@@ -4944,7 +4944,7 @@ fn native_list_is_a_persistent_vector() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
-// runtime.c's Map tree, which Set shares, keeps the AVL height bound when
+// The native Map tree (runtime/chimi-runtime/src/heap/map.rs), which Set shares, keeps the AVL height bound when
 // removals empty most of it (the interpreter's twin is execution::tests).
 #[test]
 fn native_map_removal_keeps_the_tree_balanced() {
