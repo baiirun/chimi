@@ -90,7 +90,8 @@ pub(super) struct Scope {
 }
 
 /// Where a scope entry is in its life. It only moves forward: armed, then
-/// possibly draining, then fired, then delivered.
+/// possibly draining, then fired, then delivered. A root entry is fired as
+/// soon as it is pushed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ScopeState {
     /// Not cancelled. `timer` is the deadline timer while one is armed.
@@ -128,7 +129,7 @@ impl ScopeState {
     }
 
     /// Fired or draining: leaving waits for the scope's children to drain.
-    const fn cancelled(self) -> bool {
+    const fn waits_for_children(self) -> bool {
         !matches!(self, Self::Armed { .. })
     }
 }
@@ -515,7 +516,7 @@ impl Scheduler {
             .collect();
         let fired = record.scopes[index..]
             .iter()
-            .any(|entry| entry.state.cancelled());
+            .any(|entry| entry.state.waits_for_children());
         if fired {
             // The scope's children drain first: their releases, like the
             // task's own, may still use its roots. Then the roots started in

@@ -14,8 +14,8 @@ EVAL = "../../runtime/chimi-runtime/src/eval.rs"
 STANDARD = "src/standard.rs"
 
 
-def m(name, file, old, new):
-    return dict(name=name, file=file, edits=[(old, new)], targets=["clock"], filter="")
+def m(name, file, old, new, targets=("clock",), filter=""):
+    return dict(name=name, file=file, edits=[(old, new)], targets=list(targets), filter=filter)
 
 
 MUTATIONS = [
@@ -30,20 +30,21 @@ MUTATIONS = [
       "        let Some(until) = now.checked_add(0) else {"),
     m("Clock.sleep wraps past the Instant range", CLOCKS,
       "        let Some(until) = now.checked_add(nanoseconds) else {",
-      "        let Some(until) = Some(now.wrapping_add(nanoseconds)) else {"),
+      "        let Some(until) = Some(now.wrapping_add(nanoseconds)) else {",
+      targets=("cli",), filter="native_sleep_past_the_instant_range_defects"),
     m("the runtime's clock need has another name", EVAL,
       "const CLOCK_NEED: &[u8] = b\"clock\";",
       "const CLOCK_NEED: &[u8] = b\"clocks\";"),
     m("the compiler's clock need has another name", STANDARD,
       "pub(crate) const CLOCK_NEED: &str = \"clock\";",
       "pub(crate) const CLOCK_NEED: &str = \"clocks\";"),
-    m("Clock.sleep counts as a native-only clock operation", STANDARD,
-      "        (matches!(self.module(), Some(StandardModule::Clock)) && !matches!(self, Self::ClockSleep))",
-      "        matches!(self.module(), Some(StandardModule::Clock))"),
+    # Removed as equivalent: "Clock.sleep counts as a native-only clock
+    # operation". The interpreter checks Clock.sleep first and gives it the
+    # same message, and requires_scheduler already includes it.
     m("the std/clock functions are not native-only", STANDARD,
       "        (matches!(self.module(), Some(StandardModule::Clock)) && !matches!(self, Self::ClockSleep))\n            || ",
       "        "),
-    m("Task.deadline is not native-only", STANDARD,
-      "            || matches!(self, Self::TaskTimeout | Self::TaskDeadline)",
-      "            || matches!(self, Self::TaskTimeout)"),
+    # Removed as unreachable: "Task.deadline is not native-only". The
+    # interpreter has no Instant value, so no program can pass Task.deadline
+    # its deadline there; every way to get one is itself native-only.
 ]

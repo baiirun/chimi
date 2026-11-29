@@ -2,16 +2,19 @@
 fired, delivered, with the deadline timer held only while not yet fired.
 
 Run: scripts/mutation/mutate.py scripts/mutation/scope_state_mutations.py
+Judged by the programs of tests/resources.rs, tests/clock.rs and
+tests/wait.rs, which reach the scheduler's scopes through the native runtime
+(the scheduler's own unit tests drive few scope paths).
 Results: scripts/mutation/scope_state_results.txt.
 """
 
-CRATE = "runtime/chimi-fiber"
+CRATE = "compiler/chimi"
 
-P = "src/scheduler/scope.rs"
+P = "../../runtime/chimi-fiber/src/scheduler/scope.rs"
 
 
 def m(name, old, new):
-    return dict(name=name, file=P, edits=[(old, new)], targets=["lib"], filter="")
+    return dict(name=name, file=P, edits=[(old, new)], targets=["resources", "clock", "wait"], filter="")
 
 
 MUTATIONS = [

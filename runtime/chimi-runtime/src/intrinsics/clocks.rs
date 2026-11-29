@@ -135,6 +135,15 @@ pub(crate) unsafe fn execution_clock_value() -> *mut Value {
 /// # Safety
 /// Runs on a fiber of a scheduled program.
 pub(crate) unsafe fn execution_now(node: i64) -> Result<i64, *mut Control> {
+    // SAFETY: the caller's contract.
+    unsafe { execution_now_or(node, c"Clock scheduler request failed") }
+}
+
+/// [`execution_now`], defecting with `failed` when the scheduler refuses.
+///
+/// # Safety
+/// Runs on a fiber of a scheduled program.
+unsafe fn execution_now_or(node: i64, failed: &'static CStr) -> Result<i64, *mut Control> {
     let mut request = SchedulerRequest::of(Scheduler::REQUEST_TIMER_NOW);
     // SAFETY: the caller's contract.
     unsafe {
@@ -142,7 +151,7 @@ pub(crate) unsafe fn execution_now(node: i64) -> Result<i64, *mut Control> {
             return Err(cancelled());
         }
         if request.status != Scheduler::RESPONSE_OK {
-            return Err(defect(c"Clock scheduler request failed", node));
+            return Err(defect(failed, node));
         }
     }
     Ok(request.value)
@@ -485,7 +494,7 @@ unsafe fn sleep(call: ClockCall, nanoseconds: i64) -> *mut Control {
             }
             (*(*read).value).payload.integer
         } else {
-            match execution_now(node) {
+            match execution_now_or(node, c"Clock.sleep scheduler request failed") {
                 Ok(now) => now,
                 Err(stopped) => return stopped,
             }
