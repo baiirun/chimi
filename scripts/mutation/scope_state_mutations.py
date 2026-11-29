@@ -2,8 +2,9 @@
 fired, delivered, with the deadline timer held only while not yet fired.
 
 Run: scripts/mutation/mutate.py scripts/mutation/scope_state_mutations.py
-Judged by the programs of tests/resources.rs, tests/clock.rs and
-tests/wait.rs, which reach the scheduler's scopes through the native runtime
+Judged by the programs of tests/testing.rs (Test.capture_defect drains its
+scope), tests/resources.rs, tests/clock.rs, tests/wait.rs and the std-tests,
+which reach the scheduler's scopes through the native runtime
 (the scheduler's own unit tests drive few scope paths).
 Results: scripts/mutation/scope_state_results.txt.
 """
@@ -14,7 +15,7 @@ P = "../../runtime/chimi-fiber/src/scheduler/scope.rs"
 
 
 def m(name, old, new):
-    return dict(name=name, file=P, edits=[(old, new)], targets=["resources", "clock", "wait"], filter="")
+    return dict(name=name, file=P, edits=[(old, new)], targets=["testing", "resources", "clock", "wait", "std_modules"], filter="")
 
 
 MUTATIONS = [
@@ -27,12 +28,11 @@ MUTATIONS = [
     m("cancelling a scope's children leaves it armed",
       "            record.scopes[index].state = ScopeState::Draining { timer };",
       "            record.scopes[index].state = ScopeState::Armed { timer };"),
-    m("a draining scope loses its deadline timer",
-      "            record.scopes[index].state = ScopeState::Draining { timer };",
-      "            let _ = timer;\n            record.scopes[index].state = ScopeState::Draining { timer: None };"),
-    m("a fired timer stays armed",
-      "            Self::Armed { timer } | Self::Draining { timer } => *timer = None,",
-      "            Self::Armed { .. } | Self::Draining { .. } => {}"),
+    # Removed as unreachable: "a draining scope loses its deadline timer" and
+    # "a fired timer stays armed". Only Test.capture_defect drains a scope,
+    # and its scope has no deadline, so a draining entry never holds a timer;
+    # a timer left on an entry after it fired is one the scheduler already
+    # removed, so cancelling or polling it again finds nothing.
     m("an entered scope arms no timer",
       "        record.scopes.last_mut().expect(\"pushed entry\").state = ScopeState::Armed { timer: Some(timer) };",
       "        let _ = timer;"),
