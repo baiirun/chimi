@@ -63,6 +63,12 @@ impl StandardModule {
     }
 }
 
+/// The name of the `Clock` need every `std/clock` function and timeout has,
+/// and the one need of that type the runner closes with the execution clock.
+/// Needs bind by name, so this name is how both backends find it; the native
+/// runtime has the same constant (`eval.rs`, `CLOCK_NEED`).
+pub(crate) const CLOCK_NEED: &str = "clock";
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum StandardType {
     Console,
@@ -1244,24 +1250,12 @@ impl StandardFunction {
     /// The `std/clock` and timeout operations beyond `Clock.sleep`. They run only
     /// on the native backend, on the scheduler's clock, like `Clock.sleep`; the
     /// interpreter defects at each of them. The pure ones are among them because
-    /// the interpreter has no `Instant` or `Timestamp` value yet.
+    /// the interpreter has no `Instant` or `Timestamp` value yet. Derived from
+    /// [`Self::module`], so a new `std/clock` function joins without another
+    /// list.
     pub(crate) const fn is_native_clock_operation(self) -> bool {
-        matches!(
-            self,
-            Self::ClockNow
-                | Self::ClockTimestamp
-                | Self::ClockSince
-                | Self::ClockSleepUntil
-                | Self::ClockAdd
-                | Self::ClockBetween
-                | Self::ClockTimestampToText
-                | Self::ClockUnixNanoseconds
-                | Self::ClockFromUnixNanoseconds
-                | Self::ClockTimestampBetween
-                | Self::ClockStartingAt
-                | Self::TaskTimeout
-                | Self::TaskDeadline
-        )
+        (matches!(self.module(), Some(StandardModule::Clock)) && !matches!(self, Self::ClockSleep))
+            || matches!(self, Self::TaskTimeout | Self::TaskDeadline)
     }
 
     /// The `std/wait` functions. They run only on the native backend, where

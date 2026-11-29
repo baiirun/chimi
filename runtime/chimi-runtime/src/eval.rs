@@ -463,7 +463,7 @@ unsafe fn reference(eval: Eval, id: u32) -> *mut Control {
                     return success(provider);
                 }
                 // The runner closes `clock: Clock` with the execution clock provider.
-                if string_bytes(shape.name) == b"clock" {
+                if string_bytes(shape.name) == CLOCK_NEED {
                     return success(crate::intrinsics::clocks::execution_clock_value());
                 }
                 defect(c"closed core has no provider", -1)
@@ -1032,6 +1032,12 @@ unsafe fn identity(eval: Eval, id: u32) -> *mut Control {
     unsafe { eval.run(node(id).a) }
 }
 
+/// The name of the `Clock` need the runner closes with the execution clock,
+/// which a provision of that name also binds to the clock slot the
+/// `std/clock` intrinsics read. Needs bind by name, and typing fixes this one
+/// (the compiler's `standard::CLOCK_NEED`).
+const CLOCK_NEED: &[u8] = b"clock";
+
 /// Binds `value` to every requirement named `name` in `environment`, and
 /// to the clock slot when the name is `clock`, as a provision does.
 ///
@@ -1047,7 +1053,7 @@ pub unsafe fn bind_requirement(environment: *mut Environment, name: *const c_cha
                 *requirements.add(shape.environment_slot as usize) = value;
             }
         }
-        if CStr::from_ptr(name).to_bytes() == b"clock" {
+        if CStr::from_ptr(name).to_bytes() == CLOCK_NEED {
             *requirements.add(CHIMI_CLOCK_REQUIREMENT_SLOT as usize) = value;
         }
     }

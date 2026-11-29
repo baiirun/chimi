@@ -1914,8 +1914,8 @@ impl<'core> Evaluator<'core> {
             | StandardFunction::SupervisorRemoveSupervisor
             | StandardFunction::SupervisorStop
             | StandardFunction::SupervisorWait
-            | StandardFunction::ClockSleep => self.invoke_process(function, arguments, call_node),
-            StandardFunction::ClockNow
+            | StandardFunction::ClockSleep
+            | StandardFunction::ClockNow
             | StandardFunction::ClockTimestamp
             | StandardFunction::ClockSince
             | StandardFunction::ClockSleepUntil

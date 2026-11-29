@@ -85,14 +85,52 @@ pub(super) struct Scope {
     pub(super) kind: ScopeKind,
     /// The channel registry's arrival stamp when the entry was pushed.
     pub(super) entered_at: u64,
-    pub(super) timer: Option<super::TimerId>,
     pub(super) deadline: Instant,
-    pub(super) fired: bool,
-    /// `REQUEST_SCOPE_CANCEL` cancelled the scope's children; leaving waits
-    /// for them to drain, as after firing.
-    pub(super) draining: bool,
+    pub(super) state: ScopeState,
+}
+
+/// Where a scope entry is in its life. It only moves forward: armed, then
+/// possibly draining, then fired, then delivered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ScopeState {
+    /// Not cancelled. `timer` is the deadline timer while one is armed.
+    Armed { timer: Option<super::TimerId> },
+    /// `REQUEST_SCOPE_CANCEL` cancelled the scope's children but not the
+    /// task, whose operation already ended; leaving waits for them to drain,
+    /// as after firing. The deadline timer may still fire it.
+    Draining { timer: Option<super::TimerId> },
+    /// Cancelled; the cancellation waits for the task's next cancellation
+    /// point.
+    Fired,
     /// The task was resumed with this scope's cancellation.
-    pub(super) delivered: bool,
+    Delivered,
+}
+
+impl ScopeState {
+    /// The armed deadline timer, which only an entry not yet fired has.
+    pub(super) const fn timer(self) -> Option<super::TimerId> {
+        match self {
+            Self::Armed { timer } | Self::Draining { timer } => timer,
+            Self::Fired | Self::Delivered => None,
+        }
+    }
+
+    /// The deadline timer has fired or gone.
+    fn disarm(&mut self) {
+        match self {
+            Self::Armed { timer } | Self::Draining { timer } => *timer = None,
+            Self::Fired | Self::Delivered => {}
+        }
+    }
+
+    const fn fired(self) -> bool {
+        matches!(self, Self::Fired | Self::Delivered)
+    }
+
+    /// Fired or draining: leaving waits for the scope's children to drain.
+    const fn cancelled(self) -> bool {
+        !matches!(self, Self::Armed { .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -282,12 +320,15 @@ pub(super) fn is_cancellation_point(kind: u32) -> bool {
     )
 }
 
+/// The request kind of a bare park, which issued no request.
+const BARE_PARK: u32 = 0;
+
 /// Parks a firing scope withdraws: they block on something that can be
-/// removed without side effects. `0` is a bare park.
+/// removed without side effects, as a bare park does.
 fn is_withdrawable(kind: u32) -> bool {
     matches!(
         kind,
-        0 | super::REQUEST_TIMER_SLEEP_UNTIL
+        BARE_PARK | super::REQUEST_TIMER_SLEEP_UNTIL
             | super::REQUEST_TASK_RESULT
             | super::REQUEST_CHANNEL_SEND
             | super::REQUEST_CHANNEL_RECEIVE
@@ -306,7 +347,6 @@ impl Scheduler {
         task: TaskId,
         kind: ScopeKind,
         deadline: Instant,
-        timer: Option<super::TimerId>,
     ) -> ScopeId {
         self.next_scope += 1;
         let id = ScopeId(self.next_scope);
@@ -319,11 +359,8 @@ impl Scheduler {
                 id,
                 kind,
                 entered_at,
-                timer,
                 deadline,
-                fired: false,
-                draining: false,
-                delivered: false,
+                state: ScopeState::Armed { timer: None },
             });
         id
     }
@@ -332,14 +369,14 @@ impl Scheduler {
     /// `deadline` is [`Instant::NEVER`] (`Test.capture_defect`'s scope, which
     /// is never cancelled on its own).
     pub(super) fn enter_scope(&mut self, task: TaskId, deadline: Instant) -> ScopeId {
-        let id = self.push_entry(task, ScopeKind::Timeout, deadline, None);
+        let id = self.push_entry(task, ScopeKind::Timeout, deadline);
         if deadline == Instant::NEVER {
             return id;
         }
         let timer = self.insert_timer(deadline, TimerTarget::ScopeDeadline(task, id));
         self.emit_timer(ClockEventKind::TimerStarted, Some(task), deadline);
         let record = self.tasks.get_mut(&task).expect("task inside the scope");
-        record.scopes.last_mut().expect("pushed entry").timer = Some(timer);
+        record.scopes.last_mut().expect("pushed entry").state = ScopeState::Armed { timer: Some(timer) };
         id
     }
 
@@ -354,7 +391,6 @@ impl Scheduler {
                 mask: Mask::Acquiring,
             },
             now,
-            None,
         )
     }
 
@@ -368,7 +404,7 @@ impl Scheduler {
         let record = self.tasks.get_mut(&task).expect("live task");
         record.scopes[index].kind = ScopeKind::Resource { mask: Mask::Open };
         if let Some(deliverable) = Self::deliverable_in(&record.scopes, false) {
-            record.scopes[deliverable].delivered = true;
+            record.scopes[deliverable].state = ScopeState::Delivered;
             return Some(true);
         }
         Some(false)
@@ -397,7 +433,7 @@ impl Scheduler {
         if self.deliverable_scope(task, false).is_some() {
             let record = self.tasks.get_mut(&task).expect("live task");
             let index = Self::deliverable_in(&record.scopes, false).expect("checked");
-            record.scopes[index].delivered = true;
+            record.scopes[index].state = ScopeState::Delivered;
             return Some(true);
         }
         Some(false)
@@ -423,7 +459,7 @@ impl Scheduler {
         let below = record.scopes.last().map(|entry| entry.id);
         let below_fired = Self::fired_unmasked(&record.scopes);
         for entry in &removed {
-            if let Some(timer) = entry.timer {
+            if let Some(timer) = entry.state.timer() {
                 self.cancel_timer(timer);
             }
         }
@@ -447,7 +483,7 @@ impl Scheduler {
     /// masked entry in between: a child started at the top would be cancelled.
     fn fired_unmasked(scopes: &[Scope]) -> bool {
         for entry in scopes.iter().rev() {
-            if entry.fired {
+            if entry.state.fired() {
                 return true;
             }
             if entry.is_mask() {
@@ -479,7 +515,7 @@ impl Scheduler {
             .collect();
         let fired = record.scopes[index..]
             .iter()
-            .any(|entry| entry.fired || entry.draining);
+            .any(|entry| entry.state.cancelled());
         if fired {
             // The scope's children drain first: their releases, like the
             // task's own, may still use its roots. Then the roots started in
@@ -503,7 +539,7 @@ impl Scheduler {
             self.apply_channel_transition(transition);
         }
         ScopeExit::Exited {
-            delivered: entry.delivered,
+            delivered: entry.state == ScopeState::Delivered,
         }
     }
 
@@ -525,8 +561,8 @@ impl Scheduler {
         let entry = &mut record.scopes[index];
         // The timer has fired either way; a stopping task keeps shutdown's
         // own cancellation.
-        entry.timer = None;
-        if !live || stopping || entry.fired {
+        entry.state.disarm();
+        if !live || stopping || entry.state.fired() {
             return;
         }
         let now = self.clock.now();
@@ -545,7 +581,7 @@ impl Scheduler {
     /// entry and of the entries above it up to the first masked one.
     fn fire_entry(&mut self, task: TaskId, index: usize, withdraw: bool) {
         let record = self.tasks.get_mut(&task).expect("live task");
-        record.scopes[index].fired = true;
+        record.scopes[index].state = ScopeState::Fired;
         let end = record.scopes[index + 1..]
             .iter()
             .position(Scope::is_mask)
@@ -559,9 +595,9 @@ impl Scheduler {
         if withdraw
             && self.tasks[&task].phase == TaskPhase::Parked
             && is_withdrawable(self.parked_kind(task))
-            && self.deliverable_scope(task, self.parked_kind(task) != 0).is_some()
+            && self.deliverable_scope(task, self.parked_kind(task) != BARE_PARK).is_some()
         {
-            let waiting = self.parked_kind(task) != 0;
+            let waiting = self.parked_kind(task) != BARE_PARK;
             self.disarm_wake_sources(task);
             self.deliver_scope_cancel(task, waiting);
         }
@@ -651,11 +687,8 @@ impl Scheduler {
                 id,
                 kind: ScopeKind::Root,
                 entered_at,
-                timer: None,
                 deadline: now,
-                fired: false,
-                draining: false,
-                delivered: false,
+                state: ScopeState::Armed { timer: None },
             },
         );
         self.emit(
@@ -677,7 +710,9 @@ impl Scheduler {
             return false;
         };
         let record = self.tasks.get_mut(&task).expect("live task");
-        record.scopes[index].draining = true;
+        if let ScopeState::Armed { timer } = record.scopes[index].state {
+            record.scopes[index].state = ScopeState::Draining { timer };
+        }
         let nested: Vec<ScopeId> = record.scopes[index..].iter().map(|entry| entry.id).collect();
         for child in self.scope_children(task, &nested) {
             self.cancel_task(child, TaskOutcome::Cancelled);
@@ -693,7 +728,7 @@ impl Scheduler {
             && self
                 .tasks
                 .get(&task)
-                .is_some_and(|record| record.scopes.iter().any(|entry| entry.timer.is_some()))
+                .is_some_and(|record| record.scopes.iter().any(|entry| entry.state.timer().is_some()))
     }
 
     /// Fires `task`'s scopes whose deadline has passed, outermost first, while
@@ -709,7 +744,7 @@ impl Scheduler {
             .scopes
             .iter()
             .filter(|entry| entry.deadline <= now)
-            .filter_map(|entry| entry.timer.map(|timer| (entry.id, timer, entry.deadline)))
+            .filter_map(|entry| entry.state.timer().map(|timer| (entry.id, timer, entry.deadline)))
             .collect();
         for (scope, timer, deadline) in due {
             if self.timers.cancel(timer).is_some() {
@@ -722,7 +757,7 @@ impl Scheduler {
     /// Answers a cancellation-point request with a pending scope cancellation
     /// instead of serving it. Returns true when it did.
     pub(super) fn refuse_for_scope(&mut self, task: TaskId, kind: u32) -> bool {
-        let waiting = kind != 0 && is_withdrawable(kind);
+        let waiting = kind != BARE_PARK && is_withdrawable(kind);
         if !is_cancellation_point(kind)
             || self.deliverable_scope(task, waiting).is_none()
             || self.is_forced(task)
@@ -761,11 +796,11 @@ impl Scheduler {
             .rposition(|entry| entry.holds_off(waiting))
             .map_or(0, |index| index + 1);
         let open = &scopes[base..];
-        if open.iter().any(|entry| entry.delivered) {
+        if open.iter().any(|entry| entry.state == ScopeState::Delivered) {
             return None;
         }
         open.iter()
-            .position(|entry| entry.fired)
+            .position(|entry| entry.state.fired())
             .map(|index| base + index)
     }
 
@@ -777,7 +812,7 @@ impl Scheduler {
             return;
         };
         let record = self.tasks.get_mut(&task).expect("live task");
-        record.scopes[index].delivered = true;
+        record.scopes[index].state = ScopeState::Delivered;
         record.command = ChimiFiberCommand::Cancel;
         let _ = self.wake_front(task);
     }
@@ -789,7 +824,7 @@ impl Scheduler {
         };
         let scopes = std::mem::take(&mut record.scopes);
         for entry in scopes {
-            if let Some(timer) = entry.timer {
+            if let Some(timer) = entry.state.timer() {
                 self.cancel_timer(timer);
             }
         }
@@ -823,11 +858,11 @@ impl Scheduler {
             .collect()
     }
 
-    /// The request kind `task` is parked on, or 0 for a bare park.
+    /// The request kind `task` is parked on, or [`BARE_PARK`].
     fn parked_kind(&self, task: TaskId) -> u32 {
         let request = self.tasks[&task].request;
         if request.is_null() {
-            0
+            BARE_PARK
         } else {
             // SAFETY: a recorded request stays valid while its fiber is parked,
             // and every request record starts with `RequestHeader`.

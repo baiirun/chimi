@@ -830,7 +830,7 @@ pub(crate) fn reaches_scheduler(core: &CoreProgram, operation: &CoreOperation) -
             matches!(
                 symbol.standard,
                 Some(StandardSymbol::Function(function)) if function.requires_scheduler()
-            ) || symbol.kind == CoreSymbolKind::Requirement && symbol.name == "clock"
+            ) || symbol.kind == CoreSymbolKind::Requirement && symbol.name == crate::standard::CLOCK_NEED
         }
         CoreOperation::DependencyMethod { interface, .. } => matches!(
             core.symbol(*interface).standard,
