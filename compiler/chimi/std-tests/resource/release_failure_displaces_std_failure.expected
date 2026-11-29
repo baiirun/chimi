@@ -1,0 +1,1 @@
+{"schema":"chimi.runtime.v2","outcome":"expected_failure","error":{"type":"CloseError","variant":"Refused","fields":{"text":"x"}},"cause":"expected failure CloseError.Refused(\"x\") (main.chimi:13)\n  suppressed (displaced): expected failure ParseError.InvalidDigit (main.chimi:17)"}

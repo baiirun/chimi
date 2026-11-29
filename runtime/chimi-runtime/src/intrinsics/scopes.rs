@@ -15,7 +15,7 @@ use super::standard::{defect, defect_with, shape_defect, success};
 use super::text::HeapText;
 use crate::eval::{cancelled, invoke};
 use crate::heap::layout::{Control, ControlKind, Environment, Runtime, Scheduler, SchedulerRequest, Value, ValueKind};
-use crate::heap::values::text_value;
+use crate::heap::values::{new_control, text_value};
 use crate::scheduler::{self, cancel_is_terminal, requires_scheduler};
 
 unsafe extern "C" {
@@ -216,11 +216,13 @@ pub unsafe fn capture_defect(call: ScopeCall, arguments: &[*mut Value]) -> *mut 
 /// defect replaces everything except a use defect; a release failure or
 /// cancellation replaces the use's value or failure. The outcome that loses,
 /// unless it is a success, is kept as a suppressed cause of the winner's: a
-/// losing release as `Cleanup`, a replaced use as `Displaced` (CHI-236).
+/// losing release as `Cleanup`, a replaced use as `Displaced` (CHI-236). A
+/// failure raised without a source construction starts at `call_node` first,
+/// as the call would have stamped it, since a cause fixes its location.
 ///
 /// # Safety
 /// Runs on a fiber that may allocate; both outcomes are live.
-unsafe fn after_release(used: *mut Control, released: *mut Control) -> *mut Control {
+unsafe fn after_release(used: *mut Control, released: *mut Control, call_node: u32) -> *mut Control {
     // SAFETY: the caller's contract.
     unsafe {
         let use_wins = (*used).kind == ControlKind::DEFECT
@@ -232,7 +234,15 @@ unsafe fn after_release(used: *mut Control, released: *mut Control) -> *mut Cont
         if (*loser).kind == ControlKind::SUCCESS {
             return winner;
         }
-        let cause = cause_with_suppressed(control_cause(winner), control_cause(loser), reason);
+        let located = |control: *mut Control| {
+            if (*control).kind == ControlKind::FAILURE && (*control).cause.is_null() && (*control).node < 0 {
+                new_control(ControlKind::FAILURE, (*control).value, ptr::null(), i64::from(call_node))
+            } else {
+                control
+            }
+        };
+        let winner = located(winner);
+        let cause = cause_with_suppressed(control_cause(winner), control_cause(located(loser)), reason);
         control_with_cause(winner, cause)
     }
 }
@@ -354,7 +364,7 @@ pub unsafe fn resource_scoped(call: ScopeCall, arguments: &[*mut Value]) -> *mut
             }
         }
         let released = call.run(release, &mut [handle]);
-        let outcome = after_release(used, released);
+        let outcome = after_release(used, released, call_node);
         if (*released).kind == ControlKind::CANCEL && cancel_is_terminal() {
             return outcome;
         }

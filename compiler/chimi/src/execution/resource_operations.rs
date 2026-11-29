@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::causes::Suppression;
-use super::{Control, Environment, Evaluator, RuntimeValue};
+use super::{Control, Environment, Evaluator, RuntimeValue, Trail};
 use crate::ids::CoreNodeId;
 use crate::standard::StandardFunction;
 
@@ -45,7 +45,7 @@ impl Evaluator<'_> {
             environment.clone(),
         );
         let released = self.invoke(release, vec![handle], span, call_node, environment);
-        after_release(used, released)
+        after_release(used, released, call_node)
     }
 }
 
@@ -54,8 +54,10 @@ impl Evaluator<'_> {
 /// or failure; a defect or cancellation in the use stays primary; a release
 /// defect replaces everything except a use defect. The outcome that loses,
 /// unless it is a success, is kept as a suppressed cause of the winner's: a
-/// losing release as `Cleanup`, a replaced use as `Displaced` (CHI-236).
-fn after_release(used: Control, released: Control) -> Control {
+/// losing release as `Cleanup`, a replaced use as `Displaced` (CHI-236). A
+/// failure raised without a source construction starts at `call_node` first,
+/// as the call would have stamped it, since a cause fixes its location.
+fn after_release(used: Control, released: Control, call_node: CoreNodeId) -> Control {
     let use_wins = match (&used, &released) {
         (Control::Defect { .. }, _) => true,
         (_, Control::Defect { .. }) => false,
@@ -68,6 +70,13 @@ fn after_release(used: Control, released: Control) -> Control {
     } else {
         (released, used, Suppression::Displaced)
     };
+    let located = |control: Control| match control {
+        Control::Failure(value, trail) if trail.cause.is_none() && trail.origin.is_none() => {
+            Control::Failure(value, Trail::at(call_node))
+        }
+        control => control,
+    };
+    let (winner, loser) = (located(winner), located(loser));
     match (winner.cause(), loser.cause()) {
         (Some(cause), Some(lost)) => {
             let cause = cause.with_suppressed(Arc::unwrap_or_clone(lost), reason);

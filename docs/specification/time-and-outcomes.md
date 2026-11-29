@@ -825,8 +825,8 @@ enum Suppression {
 }
 ```
 
-`Cleanup` is a failure during unwinding or resource cleanup, as when a
-`Resource.scoped` release fails after its use defected. `Sibling` is a
+`Cleanup` is a failure or cancellation during unwinding or resource cleanup,
+as when a `Resource.scoped` release fails after its use defected. `Sibling` is a
 concurrent child's failure that lost to the primary. `Displaced` is a failure
 or cancellation that a later failure replaced, as when a release failure
 replaces the failure its use ended with. A success that a failure replaces
@@ -1261,9 +1261,9 @@ program.
   they were. The limits are fixed for now; runner configuration comes when a
   program needs it.
 - **Producers.** `Task.all` (CHI-205) produces `Sibling` causes and
-  `Resource.scoped` (CHI-236) produces `Cleanup` and `Displaced` ones. The
-  host file-close rule does not record its replaced outcome yet.
-  Terminal trace events do not yet carry a cause identity. A defect cause
+  `Resource.scoped` (CHI-236) produces `Cleanup` and `Displaced` ones.
+- **Not yet.** The host file-close rule does not record its suppressed
+  causes. Terminal trace events do not yet carry a cause identity. A defect cause
   does not hold the parked-stack snapshot. A cancellation cause's summary is
   the fixed text `requested before the next semantic operation`, not its
   specific reason. A child task that ends cancelled hands its parent a fresh
@@ -1588,7 +1588,7 @@ These follow from this contract and are left to the owners of those files:
 
 - [Host capabilities](host-capabilities-and-execution-properties.md): describe
   the close-failure rule through the `Displaced` and `Cleanup` suppression
-  reasons.
+  reasons. Done in CHI-236.
 - [Executable kernel](executable-kernel.md): record the value projection into
   type arguments. Done in CHI-200.
 

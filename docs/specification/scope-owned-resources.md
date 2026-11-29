@@ -265,6 +265,10 @@ with that call's span.
   cancellation as `Cleanup`, and a use that its release's defect, failure or
   cancellation replaces as `Displaced`. A cancellation that the release held off
   and the scope's exit delivers is a fresh cancellation and keeps neither.
+  Nor does a use cancelled by `Task.timeout`: the timeout replaces the
+  cancellation with a fresh `TimedOut` failure, so a release failure under
+  it is not kept (a child task that ends cancelled likewise hands its parent
+  a fresh cancellation; see time-and-outcomes.md, "Not yet").
 - **Process messages.** A receiver or completion carried by a `Process.send`
   message (G28, CHI-213) is stamped when it lands, like a channel message's,
   so the rule covers it too.

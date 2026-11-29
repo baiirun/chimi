@@ -1,0 +1,18 @@
+// A release failure replaces the failure `use` ended with, and the root
+// report keeps the use's failure as a `Displaced` suppressed cause. The use
+// is a std function, whose failure has no source construction, so the cause
+// places it at the Resource.scoped call.
+import std/int as Int
+import std/resource as Resource
+
+enum CloseError {
+  Refused(text: Text)
+}
+
+fn refuse(text: Text) -> Void {
+  Failure(CloseError.Refused(text))
+}
+
+pub fn main() -> Int {
+  Resource.scoped(fn() { "x" }, refuse, Int.parse)
+}
