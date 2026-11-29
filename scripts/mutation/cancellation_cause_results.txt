@@ -1,0 +1,21 @@
+# mutation run at 920e00ae4d37bc7fcc618422fe90fd69b4876fd8
+# cancellation_cause_mutations.py: 17 mutants against compiler/chimi
+BASELINE ok  [clock -- cancellation] (189s)
+KILLED       a resumed cancellation ignores the child it continues [clock -- cancellation] (56s)
+KILLED       a resumed cancellation names no reason [clock -- cancellation] (56s)
+KILLED       a child's cancellation word is ignored [clock -- cancellation] (59s)
+KILLED       Task.result of a cancelled child starts a fresh cancellation [clock -- cancellation] (67s)
+KILLED       a child's cancellation is never copied out [clock -- cancellation] (66s)
+KILLED       the cancellation handed to a parent loses its frames [clock -- cancellation] (67s)
+KILLED       a timed-out failure never links its cancellation [clock -- cancellation] (61s)
+KILLED       a timed-out failure links a cancellation without context [clock -- cancellation] (62s)
+KILLED       the linked cancellation keeps the scheduler's summary [clock -- cancellation] (56s)
+KILLED       the timeout drops the link it built [clock -- cancellation] (55s)
+KILLED       the outcome record keeps the runner's reason [clock -- cancellation] (54s)
+KILLED       a waiting parent inherits no child cancellation [clock -- cancellation] (56s)
+KILLED       a cancelled fiber's word is not kept [clock -- cancellation] (46s)
+KILLED       a task result reply carries no cancellation word [clock -- cancellation] (54s)
+KILLED       Task.cancel is recorded as the owner unwinding [clock -- cancellation] (59s)
+KILLED       a resume never tells the fiber why [clock -- cancellation] (54s)
+KILLED       the root's cancellation word is not handed out [clock -- cancellation] (54s)
+# result: every mutant killed
