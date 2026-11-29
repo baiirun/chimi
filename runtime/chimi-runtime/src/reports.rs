@@ -15,7 +15,7 @@ unsafe extern "C" {
     static CHIMI_ORIGINS: [Origin; 0];
     static CHIMI_NODE_COUNT: u32;
     fn chimi_runtime_exhausted_memory() -> !;
-    /// Weak in runtime.c, returning 0, where no fiber archive is linked.
+    /// 0 where no fiber archive is linked (chimi-runtime-standalone).
     fn chimi_scheduler_live_memberships() -> usize;
     fn chimi_scheduler_peak_task_records() -> usize;
 }

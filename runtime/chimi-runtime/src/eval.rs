@@ -58,8 +58,8 @@ unsafe extern "C" {
     static CHIMI_SYMBOL_COUNT: u32;
     static CHIMI_CLOCK_REQUIREMENT_SLOT: u32;
     static CHIMI_CONSTRUCTORS: [Constructor; 0];
-    /// The scheduler's scope queries; `runtime.c` defines weak stand-ins
-    /// returning 0 for a program linked without the scheduler.
+    /// The scheduler's scope queries; chimi-runtime-standalone's stand-ins
+    /// return 0 for a program linked without the scheduler.
     fn chimi_fiber_scope_cancel_pending() -> u32;
     fn chimi_fiber_scope_polls() -> u32;
     /// `fmod` from the C library, which the `libc` crate does not declare.

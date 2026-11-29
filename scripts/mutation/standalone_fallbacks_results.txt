@@ -1,0 +1,19 @@
+# mutation run at ba7703479e2c035d71b7aeffa09679b7835e6b1c
+# standalone_fallbacks_mutations.py: 3 mutants against compiler/chimi
+BASELINE ok  [language] (202s)
+SURVIVED     a program without the scheduler sees a pending cancel [language] (83s)
+SURVIVED     a cancel without the scheduler would end only a scope [language] (78s)
+SURVIVED     a program without the scheduler sees scope polls [language] (79s)
+# result: FAILED (see SURVIVED/NO-TESTS/STALE/BASELINE)
+
+# All three are equivalent: the standalone archive is linked only by programs
+# without the scheduler, and there none of these answers can change behavior.
+# - Scope polls and pending cancels are read only in eval.rs scope_check_due,
+#   which runs behind `scheduled &&` (false without the scheduler).
+# - The cancel answer is read only beside a CANCEL control, and a CANCEL control
+#   is made only when a scheduler request reports cancellation, which needs the
+#   scheduler (without it chimi_fiber_request aborts). Its one other reader,
+#   the console queue in console_io.rs, runs only for Mode::Queued, which mode()
+#   picks only when requires_scheduler() holds.
+# The mutants are kept so a later change that makes these paths reachable
+# without the scheduler shows up here.
