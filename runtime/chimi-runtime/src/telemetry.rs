@@ -87,7 +87,9 @@ impl Out {
     /// `text` is a C string.
     pub(crate) unsafe fn json_c(&self, text: *const c_char) {
         // SAFETY: the caller's contract.
-        self.json(unsafe { CStr::from_ptr(text) }.to_bytes());
+        // A defect message's stored U+0000 is written as one; other C
+        // strings never hold its stored form, which is not UTF-8.
+        self.json(&unsafe { crate::defect_message::bytes(text) });
     }
 
     /// `,"key":` and the identity, or null for 0.

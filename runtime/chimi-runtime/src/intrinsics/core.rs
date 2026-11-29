@@ -74,23 +74,9 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     (!found.is_null()).then(|| unsafe { found.cast::<u8>().offset_from(haystack.as_ptr()) } as usize)
 }
 
-/// A copy of `message` up to its first U+0000, outside every heap: a
-/// control's message is not traced, and a loop region or a child task's heap
-/// may be freed while the defect it ended with is still read.
+/// A defect message that keeps every byte of `message` (`defect_message`).
 pub(super) fn lasting_message(message: &[u8]) -> *const c_char {
-    let length = message.iter().position(|&byte| byte == 0).unwrap_or(message.len());
-    // SAFETY: a plain allocation; failure exits.
-    let copy = unsafe { libc::malloc(length + 1) }.cast::<u8>();
-    if copy.is_null() {
-        // SAFETY: exits.
-        unsafe { chimi_runtime_exhausted_memory() }
-    }
-    // SAFETY: the block holds `length` bytes and the NUL.
-    unsafe {
-        ptr::copy_nonoverlapping(message.as_ptr(), copy, length);
-        *copy.add(length) = 0;
-    }
-    copy.cast()
+    crate::defect_message::lasting(message)
 }
 
 /// An empty List.

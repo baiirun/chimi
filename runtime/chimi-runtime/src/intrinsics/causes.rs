@@ -157,7 +157,7 @@ pub unsafe fn control_cause(control: *const Control) -> *mut Value {
         match (*control).kind {
             ControlKind::FAILURE => cause_new(EXPECTED_FAILURE, (*control).value, (*control).node),
             ControlKind::DEFECT => {
-                let message = CStr::from_ptr((*control).message).to_bytes();
+                let message = crate::defect_message::bytes((*control).message);
                 cause_new(DEFECT, text_value(message.as_ptr().cast(), message.len()), (*control).node)
             }
             ControlKind::CANCEL => {

@@ -18,6 +18,7 @@ extern crate alloc;
 mod binding;
 pub mod console;
 pub mod decimal;
+pub mod defect_message;
 mod decimal_abi;
 pub mod duration;
 mod duration_abi;

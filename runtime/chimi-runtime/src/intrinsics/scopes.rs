@@ -190,8 +190,8 @@ pub unsafe fn capture_defect(call: ScopeCall, arguments: &[*mut Value]) -> *mut 
             }
         }
         if captured {
-            let message = (*control).message;
-            return success(text_value(message, libc::strlen(message)));
+            let message = crate::defect_message::bytes((*control).message);
+            return success(text_value(message.as_ptr().cast(), message.len()));
         }
         match (*control).kind {
             ControlKind::SUCCESS => capture_outcome_defect(
