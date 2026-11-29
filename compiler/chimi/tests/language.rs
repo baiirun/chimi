@@ -2101,6 +2101,43 @@ fn text_holding_nul_keeps_every_byte_on_both_backends() {
     );
 }
 
+// CHI-194: a defect message that quotes Text holding U+0000 keeps it. Native
+// defect messages are C strings, so `Debug.crash("a\u{0}b")` reported "a".
+#[test]
+fn a_defect_message_keeps_nul_bytes_on_both_backends() {
+    let outcome = run_both(
+        "defect-nul",
+        concat!(
+            "import std/debug as Debug\n",
+            "pub fn main() -> Int {\n",
+            "  Debug.crash(\"a\\u{0}b\\u{0}\")\n",
+            "}\n",
+        ),
+    );
+    assert!(
+        outcome.starts_with("\"outcome\":\"defect\",\"message\":\"a\\u0000b\\u0000\","),
+        "{outcome}"
+    );
+}
+
+// CHI-194: the cause text of a defect, which a context frame makes the root
+// report, keeps U+0000 too.
+#[test]
+fn a_defect_cause_keeps_nul_bytes_on_both_backends() {
+    let outcome = run_both(
+        "defect-cause-nul",
+        concat!(
+            "import std/cause as Cause\n",
+            "import std/debug as Debug\n",
+            "pub fn main() -> Int {\n",
+            "  fn() -> Int { Debug.crash(\"a\\u{0}b\") } |> Cause.context(\"crashing\")\n",
+            "}\n",
+        ),
+    );
+    let cause = outcome.split("\"cause\":").nth(1).unwrap_or_else(|| panic!("no cause: {outcome}"));
+    assert!(cause.contains("a\\u0000b"), "{outcome}");
+}
+
 // The std/int and std/float failure types are module members: a program names
 // them through the module alias in types, `errors` rows, expressions, and
 // patterns, and they are closed enums for coverage.

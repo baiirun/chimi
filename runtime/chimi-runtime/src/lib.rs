@@ -28,6 +28,8 @@ pub mod constants;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod counted_handles;
 #[cfg(all(feature = "runtime-c", unix))]
+pub mod defect_message;
+#[cfg(all(feature = "runtime-c", unix))]
 pub mod eval;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod outcome;

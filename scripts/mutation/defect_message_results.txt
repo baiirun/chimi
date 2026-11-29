@@ -1,0 +1,12 @@
+# mutation run at 62dcc458dc11e9c7ff1c878f2aaa1ae1530287ee
+# defect_message_mutations.py: 8 mutants against compiler/chimi
+BASELINE ok  [language testing -- nul_bytes] (220s)
+KILLED       a stored message ends at its first U+0000 [language testing -- nul_bytes] (75s)
+KILLED       a U+0000 is stored as itself [language testing -- nul_bytes] (72s)
+KILLED       a stored U+0000 is never read back [language testing -- nul_bytes] (72s)
+KILLED       an assertion message ends at its first U+0000 [language testing -- nul_bytes] (70s)
+KILLED       JSON writes the stored form [language testing -- nul_bytes] (66s)
+KILLED       a captured message keeps the stored form [language testing -- nul_bytes] (66s)
+KILLED       a defect cause keeps the stored form [language testing -- nul_bytes] (72s)
+KILLED       the interpreter cuts a captured message [language testing -- nul_bytes] (75s)
+# result: every mutant killed

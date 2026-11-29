@@ -523,6 +523,24 @@ fn capture_defect_returns_the_message_and_fails_on_any_other_outcome() {
     );
 }
 
+// CHI-194: a captured defect message keeps U+0000 on both backends.
+#[test]
+fn capture_defect_keeps_nul_bytes_in_the_message() {
+    let source = concat!(
+        "import std/debug as Debug\n",
+        "import std/test as Test\n",
+        "import std/text as Text\n",
+        "\n",
+        "test \"keeps U+0000\" {\n",
+        "  let message = Test.capture_defect(fn() -> Int { Debug.crash(\"a\\u{0}b\") })\n",
+        "  message |> Test.assert_equal(\"a\\u{0}b\")\n",
+        "  Text.byte_length(message) |> Test.assert_equal(3)\n",
+        "}\n",
+    );
+    let run = both_backends("capture-nul", source, &[]);
+    assert_eq!(run.status, Some(0), "{}{}", run.stdout, run.stderr);
+}
+
 /// Native only, as tasks are: the child would print after 10 virtual seconds
 /// if the defect left it running.
 #[test]
@@ -609,20 +627,24 @@ fn a_constant_cannot_capture_a_defect() {
     );
 }
 
-/// A native defect message is a C string; both backends capture it up to the
-/// first NUL, so a test sees the same value on each.
+// CHI-194: `Test.fail` and `Test.assert` report a message holding U+0000
+// whole, and the same on both backends.
 #[test]
-fn a_captured_message_is_the_same_on_both_backends_when_it_holds_a_nul() {
+fn an_assertion_message_keeps_nul_bytes() {
     let source = concat!(
-        "import std/debug as Debug\n",
         "import std/test as Test\n",
         "\n",
-        "test \"keeps the text before a NUL\" {\n",
-        "  Test.capture_defect(fn() { Debug.crash(\"a\\u{0}b\") }) |> Test.assert_equal(\"a\")\n",
+        "test \"fails\" {\n",
+        "  Test.fail(\"a\\u{0}b\")\n",
+        "}\n",
+        "\n",
+        "test \"asserts\" {\n",
+        "  Test.assert(False, \"c\\u{0}d\")\n",
         "}\n",
     );
-    let run = both_backends("capture-nul", source, &[]);
-    assert_eq!(run.status, Some(0), "{}{}", run.stdout, run.stderr);
+    let run = both_backends("assertion-nul", source, &["--json"]);
+    assert_eq!(run.status, Some(1), "{}", run.stderr);
+    assert!(run.stdout.contains("a\\u0000b") && run.stdout.contains("c\\u0000d"), "{}", run.stdout);
 }
 
 /// With no deadline, the scope adds no timer for virtual time to jump to.

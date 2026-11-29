@@ -11,7 +11,6 @@
 use core::ffi::{CStr, c_char, c_int};
 use core::ptr;
 
-use super::core::lasting_message;
 use super::host::tuple;
 use super::standard::{boolean_value, defect, defect_with, standard_value, success, void_value};
 use crate::heap::layout::{BindingCall, Control, ControlKind, StandardConstructor, Value, ValueKind};
@@ -319,7 +318,7 @@ pub unsafe extern "C" fn chimi_binding_defect(call: *mut BindingCall, message: *
         if core::str::from_utf8(message).is_err() {
             return defect(c"a C binding defected with a message that is not UTF-8", node);
         }
-        defect_with(lasting_message(message), node)
+        defect_with(crate::defect_message::lasting(message), node)
     }
 }
 
