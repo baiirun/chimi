@@ -65,7 +65,7 @@ MUTATIONS = [
     completing("bash forgets --version", [
         ('    Some(_) -> ["--help", "-h", "--version"]', '    Some(_) -> ["--help", "-h"]')]),
     completing("a quote is not escaped", [
-        ("  \"'${Text.replace(text, \"'\", \"'\\\\''\")}'\"", "  \"'${text}'\"")]),
+        ("  \"'${Text.replace(text, \"'\", \"'\\\\''\")}'\"", "  \"'${text}'\"")], QUOTING),
     completing("zsh does not load bashcompinit", [
         ('\\nautoload -U +X bashcompinit && bashcompinit\\n', "\\n")]),
     completing("fish has no --no- form", [
