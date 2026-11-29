@@ -153,6 +153,48 @@ pub fn main() -> Int {
     assert_eq!(result.outcome, success("6130"), "{}", result.outcome);
 }
 
+// A use cancelled by a timeout stays the outcome when its release then fails
+// (CHI-236 keeps the order): the timeout reports TimedOut, not the release's
+// failure.
+#[test]
+fn a_timed_out_use_outranks_a_failing_release() {
+    let result = run_virtual(
+        "a_timed_out_use_outranks_a_failing_release",
+        r#"import std/result as Result
+import std/result.{Ok, Err}
+
+enum CloseError {
+  Refused
+}
+
+fn operation() -> Int {
+  Resource.scoped(
+    fn() { 3 },
+    fn(_held) { Failure(CloseError.Refused) },
+    fn(held) {
+      Clock.sleep(Duration.seconds(10))
+      held
+    },
+  )
+}
+
+pub fn main() -> Int {
+  let attempt = fn() {
+    case operation |> Task.timeout(Duration.seconds(1)) {
+      Success(value) -> value
+      Failure(Timeout.TimedOut(_limit)) -> 100
+    }
+  }
+  case Result.capture(attempt) {
+    Ok(code) -> code
+    Err(CloseError.Refused) -> 200
+  }
+}
+"#,
+    );
+    assert_eq!(result.outcome, success("100"), "{}", result.outcome);
+}
+
 // Rejects a `Task.cancel` that tears the fiber down without its release, or interrupts the release's own park (logged 4 at 3 s).
 #[test]
 fn task_cancel_runs_the_release_of_a_task_parked_in_use() {

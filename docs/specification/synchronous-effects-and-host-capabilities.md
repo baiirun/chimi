@@ -244,10 +244,11 @@ failure, surfacing a defect, or completing cancellation. A cleanup failure
 MUST NOT be swallowed.
 
 For this first scope, a close failure replaces a pending success or expected
-failure with the capability's expected `FileError.Close` value; the displaced
-outcome is retained as structured suppressed context. A pending defect or
-cancellation remains primary, and the close failure is attached as suppressed
-runtime context. Full tracing MUST expose both the body outcome and cleanup
+failure with the capability's expected `FileError.Close` value; a displaced
+expected failure is retained as a `Displaced` suppressed cause, and a
+displaced success, which has no cause, is visible in the trace only. A
+pending defect or cancellation remains primary, and the close failure is
+attached as a `Cleanup` suppressed cause. Full tracing MUST expose both the body outcome and cleanup
 failure. This precedence keeps defects and cancellation distinct while ensuring
 that a failed cleanup cannot be mistaken for a clean resource boundary.
 

@@ -51,8 +51,13 @@ const CANCELLATION: i64 = 2;
 const FRAME_LIMIT: u32 = 32;
 const SUPPRESSED_LIMIT: u32 = 16;
 const LINK_LIMIT: i64 = 64;
-/// A suppressed cause's reason: a sibling's failure (`Task.all` and friends).
-const REASON_SIBLING: i64 = 1;
+/// A suppressed cause's reason, `std/cause.Suppression`'s order: a failure
+/// during cleanup (a `Resource.scoped` release that lost), a sibling's
+/// failure (`Task.all` and friends), and an outcome a later failure replaced
+/// (a use that a `Resource.scoped` release replaced).
+pub(crate) const REASON_CLEANUP: i64 = 0;
+pub(crate) const REASON_SIBLING: i64 = 1;
+pub(crate) const REASON_DISPLACED: i64 = 2;
 /// A cancellation's reason, in its outcome record and its cause alike.
 pub(crate) const CANCELLATION_REASON: &CStr = c"requested before the next semantic operation";
 
@@ -235,15 +240,16 @@ pub unsafe fn cause_with_frame(cause: *const Value, text: *mut Value, node: i64)
     }
 }
 
-/// `cause` with `sibling` appended to its suppressed causes, marked Sibling.
+/// `cause` with `suppressed` appended to its suppressed causes, marked with
+/// `reason` (`REASON_*`).
 ///
 /// # Safety
 /// Runs on a fiber that may allocate; both are live Causes.
-pub unsafe fn cause_with_sibling(cause: *const Value, sibling: *const Value) -> *mut Value {
+pub unsafe fn cause_with_suppressed(cause: *const Value, suppressed: *const Value, reason: i64) -> *mut Value {
     // SAFETY: the caller's contract.
     unsafe {
-        let marked = cause_copy(sibling);
-        set(marked, Slot::REASON, int(REASON_SIBLING));
+        let marked = cause_copy(suppressed);
+        set(marked, Slot::REASON, int(reason));
         let copy = cause_copy(cause);
         let (suppressed, dropped) = push_bounded(field(cause, Slot::SUPPRESSED), marked, SUPPRESSED_LIMIT);
         set(copy, Slot::SUPPRESSED, suppressed);
