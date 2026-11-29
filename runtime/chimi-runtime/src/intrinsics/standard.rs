@@ -8,9 +8,9 @@ use core::ffi::{CStr, c_char};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
-use crate::heap::allocator::current_carrier;
+use crate::heap::allocator::{chimi_runtime_static_area, current_carrier};
 use crate::heap::layout::{
-    AllocationArea, AllocationKind, Constructor, Control, ControlKind, Core, Field, Node, Origin, StandardConstructor,
+    AllocationKind, Constructor, Control, ControlKind, Core, Field, Node, Origin, StandardConstructor,
     Symbol, Value, ValueKind,
 };
 use crate::heap::values::{allocate_kind, new_control, new_value};
@@ -23,8 +23,6 @@ unsafe extern "C" {
     static CHIMI_CONSTRUCTORS: [Constructor; 0];
     static CHIMI_NODES: [Node; 0];
     static CHIMI_ORIGINS: [Origin; 0];
-    /// The area static values live in (runtime.c).
-    static mut chimi_runtime_static_area: AllocationArea;
 }
 
 /// The shared Void (0), False (1) and True (2) made so far, in the static

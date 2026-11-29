@@ -17,11 +17,11 @@ use core::ptr;
 use super::capabilities::chimi_runtime_transfer_to_child_v1;
 use super::standard::{defect, defect_with};
 use crate::eval::{FOREIGN_POINTER_DEFECT, cancelled, chimi_runtime_invoke_v1, take_spans};
-use crate::heap::allocator::{carrier_count, current_carrier};
+use crate::heap::allocator::{carrier_count, chimi_runtime_main_heap, current_carrier};
 use crate::heap::fragment;
 use crate::heap::layout::{
     AllocationKind, CHILD_RESULT_TAG, Control, ControlKind, Environment, FRAGMENT_ROOTS, FiberResult, HeapStatus, ProcessRequest,
-    ProcessSpecContext, Runtime, RuntimeFragment, RuntimeHeap, Scheduler, SchedulerOutcome, TaskContext, Value, ValueKind,
+    ProcessSpecContext, Runtime, RuntimeFragment, Scheduler, SchedulerOutcome, TaskContext, Value, ValueKind,
 };
 use crate::heap::values::{new_environment, new_value};
 use crate::scheduler;
@@ -33,8 +33,6 @@ use crate::telemetry::chimi_trace_process_body_v1;
 type NodeFn = unsafe extern "C" fn(*mut Runtime, *mut Environment, u64) -> *mut Control;
 
 unsafe extern "C" {
-    /// The heap the root task runs in (runtime.c).
-    static mut chimi_runtime_main_heap: RuntimeHeap;
     /// The incarnation the running process body belongs to (chimi_fiber.h).
     fn chimi_fiber_current_incarnation() -> u64;
     /// Records why the running process body defected (chimi_fiber.h).

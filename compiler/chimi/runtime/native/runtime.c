@@ -526,14 +526,12 @@ typedef struct {
 
 enum { REGION_FULL_MIN_GROWTH = 4 * 1024 };
 
-/* The main heap is owner 1; heap owners are unique across the process, and any
-   carrier creates heaps, taking ids from one counter (heap/fragment.rs). */
-/* External so the Rust task entry (intrinsics/task_entry.rs) can run the root in it. */
+/* The main heap (owner 1) and the static area are Rust's (chimi-runtime
+   heap/allocator.rs). */
+extern RuntimeHeap chimi_runtime_main_heap;
 #define main_heap chimi_runtime_main_heap
-RuntimeHeap main_heap = {.owner = 1, .base = {.role = AREA_BASE, .heap = &main_heap}};
-/* External so the Rust constant decoder (constants.rs) can allocate there. */
+extern AllocationArea chimi_runtime_static_area;
 #define static_area chimi_runtime_static_area
-AllocationArea static_area = {.role = AREA_STATIC};
 /* Mark epochs are unique across the process, not per carrier or per heap, so an
    allocation that moves between heaps or carriers can never carry a stale epoch
    that a later pass reuses (parallel-scheduler.md, "Runtime state by owner");
@@ -556,9 +554,10 @@ typedef struct {
   uint64_t allocated_bytes;
 } ProfileRow;
 /* Allocated once at startup and indexed by node, and shared by every carrier,
-   so each count is a relaxed atomic add (allocator.rs and eval.rs). */
+   so each count is a relaxed atomic add (allocator.rs, which holds it, and
+   eval.rs). */
+extern ProfileRow *chimi_runtime_profile_rows;
 #define profile_rows chimi_runtime_profile_rows
-ProfileRow *chimi_runtime_profile_rows;
 
 /* Ends the process for a fatal runtime error, from any carrier thread; only
    the first caller runs exit and its console drain (process_end.rs). */
@@ -874,14 +873,14 @@ enum { FOOTPRINT_FOLD_BYTES = 64 * 1024, FOOTPRINT_FOLD_SLACK = FOOTPRINT_FOLD_B
 #define process_peak_footprint_bytes chimi_runtime_process_peak_footprint_bytes
 #define process_fragment_footprint_bytes chimi_runtime_process_fragment_footprint_bytes
 #define process_peak_fragment_footprint_bytes chimi_runtime_process_peak_fragment_footprint_bytes
-_Atomic int64_t process_footprint_bytes;
-_Atomic int64_t process_peak_footprint_bytes;
-_Atomic int64_t process_fragment_footprint_bytes;
-_Atomic int64_t process_peak_fragment_footprint_bytes;
+/* The counters themselves are Rust's (heap/allocator.rs). */
+extern _Atomic int64_t process_footprint_bytes;
+extern _Atomic int64_t process_peak_footprint_bytes;
+extern _Atomic int64_t process_fragment_footprint_bytes;
+extern _Atomic int64_t process_peak_fragment_footprint_bytes;
 
 /* The footprint accounting is Rust (chimi-runtime heap/allocator.rs), with the
-   allocator that keeps it; the counters above stay here with the memory report
-   that reads them. */
+   allocator that keeps it and the counters above. */
 void chimi_footprint_add_v1(Carrier *here, size_t bytes);
 void chimi_footprint_sub_v1(Carrier *here, size_t bytes);
 void chimi_fragment_footprint_add_v1(Carrier *here, size_t bytes);

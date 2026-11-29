@@ -26,22 +26,13 @@ const SHARED: &[&str] = &[
     // thread by construction). The carriers' records, their count and how
     // they run are Rust's (chimi-runtime carriers.rs).
     "carrier_this_thread",
-    // The heaps every fiber shares (the decoded constants' table and the
-    // shared Void, False and True are Rust's, in chimi-runtime constants.rs
+    // The heaps every fiber shares, the decoded constants' table, the shared
+    // Void, False and True, the operation profile's rows and the process
+    // footprints are Rust's (chimi-runtime heap/allocator.rs, constants.rs
     // and intrinsics/standard.rs).
-    "chimi_runtime_main_heap",
-    "chimi_runtime_static_area",
-    // The operation profile's rows, allocated once at startup and counted
-    // with atomic adds.
-    "chimi_runtime_profile_rows",
     // The thread-local carrier's offset from the thread pointer, the same
     // on every thread; set once by a constructor before main.
     "chimi_runtime_carrier_tls_offset",
-    // Process-wide footprints and peaks, folded in by every carrier.
-    "chimi_runtime_process_footprint_bytes",
-    "chimi_runtime_process_peak_footprint_bytes",
-    "chimi_runtime_process_fragment_footprint_bytes",
-    "chimi_runtime_process_peak_fragment_footprint_bytes",
 ];
 
 fn writable_symbols(process_kernel: bool) -> BTreeSet<String> {
@@ -110,7 +101,7 @@ fn runtime_globals_are_the_carrier_or_listed_shared_state() {
     for process_kernel in [false, true] {
         let symbols = writable_symbols(process_kernel);
         // An nm format this test cannot read would otherwise pass vacuously.
-        for expected in ["carrier_this_thread", "chimi_runtime_main_heap"] {
+        for expected in ["carrier_this_thread"] {
             assert!(
                 symbols.iter().any(|symbol| symbol.trim_start_matches('_') == expected),
                 "{expected} missing from {symbols:?}"

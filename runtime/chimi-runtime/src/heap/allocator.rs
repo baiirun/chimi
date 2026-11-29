@@ -45,15 +45,52 @@ unsafe extern "C" {
     /// Whether the small-block cache keeps freed blocks: off under
     /// AddressSanitizer, so a use after free is still reported.
     static chimi_runtime_small_block_cache: bool;
-    /// The operation profile's rows, indexed by node; null unless profiling.
-    static chimi_runtime_profile_rows: AtomicPtr<ProfileRow>;
-    /// The process-wide footprints and their peaks with several carrier
-    /// threads, which the memory report reads.
-    static chimi_runtime_process_footprint_bytes: AtomicI64;
-    static chimi_runtime_process_peak_footprint_bytes: AtomicI64;
-    static chimi_runtime_process_fragment_footprint_bytes: AtomicI64;
-    static chimi_runtime_process_peak_fragment_footprint_bytes: AtomicI64;
 }
+
+/// The operation profile's rows, indexed by node; null unless profiling.
+/// Allocated once at startup and shared by every carrier, so each count is
+/// a relaxed atomic add. External for the carrier-thread stress fixture.
+#[unsafe(no_mangle)]
+pub static chimi_runtime_profile_rows: AtomicPtr<ProfileRow> = AtomicPtr::new(core::ptr::null_mut());
+
+/// The process-wide footprints and their peaks with several carrier
+/// threads, which the memory report reads; one carrier's own counts are
+/// the process's while it is the only one. External for the carrier-thread
+/// stress fixture.
+#[unsafe(no_mangle)]
+pub static chimi_runtime_process_footprint_bytes: AtomicI64 = AtomicI64::new(0);
+#[unsafe(no_mangle)]
+pub static chimi_runtime_process_peak_footprint_bytes: AtomicI64 = AtomicI64::new(0);
+#[unsafe(no_mangle)]
+pub static chimi_runtime_process_fragment_footprint_bytes: AtomicI64 = AtomicI64::new(0);
+#[unsafe(no_mangle)]
+pub static chimi_runtime_process_peak_fragment_footprint_bytes: AtomicI64 = AtomicI64::new(0);
+
+/// The main heap, owner 1: the root task's and carrier 0's until a task
+/// gets its own. Heap owners are unique across the process, and any
+/// carrier creates heaps, taking ids from one counter (heap/fragment.rs).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static mut chimi_runtime_main_heap: RuntimeHeap = {
+    // SAFETY: every field of a heap is an integer, an area role or a raw
+    // pointer, so all zero bytes is a valid record.
+    let mut heap: RuntimeHeap = unsafe { core::mem::MaybeUninit::zeroed().assume_init() };
+    heap.owner = 1;
+    heap.base.role = AreaRole::BASE;
+    heap.base.heap = &raw mut chimi_runtime_main_heap;
+    heap
+};
+
+/// The area static values live in: the shared Void, False and True and the
+/// decoded constants, which are never collected, copied or freed.
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static mut chimi_runtime_static_area: AllocationArea = {
+    // SAFETY: as for the main heap.
+    let mut area: AllocationArea = unsafe { core::mem::MaybeUninit::zeroed().assume_init() };
+    area.role = AreaRole::STATIC;
+    area
+};
 
 /// A carrier folds its footprint change into the process-wide counters once
 /// it has moved this far from what it last folded (`runtime.c`'s
@@ -91,14 +128,12 @@ pub(crate) fn one_thread_runs_fibers() -> bool {
 
 /// The operation profile's rows, indexed by node; null unless profiling.
 pub(crate) fn profile_rows() -> *mut ProfileRow {
-    // SAFETY: a global of runtime.c.
-    unsafe { chimi_runtime_profile_rows.load(Relaxed) }
+    chimi_runtime_profile_rows.load(Relaxed)
 }
 
 /// Starts the operation profile with `rows`, one per node, zeroed.
 pub(crate) fn start_profile(rows: *mut ProfileRow) {
-    // SAFETY: a global of runtime.c.
-    unsafe { chimi_runtime_profile_rows.store(rows, Relaxed) }
+    chimi_runtime_profile_rows.store(rows, Relaxed);
 }
 
 /// The running carrier, outside the carrier simulation. On Linux on x86-64
@@ -185,13 +220,10 @@ pub(crate) fn folded_peaks() -> Option<(i64, i64)> {
     if one_thread_runs_fibers() {
         return None;
     }
-    // SAFETY: globals of runtime.c.
-    unsafe {
-        Some((
-            chimi_runtime_process_peak_footprint_bytes.load(Relaxed),
-            chimi_runtime_process_peak_fragment_footprint_bytes.load(Relaxed),
-        ))
-    }
+    Some((
+        chimi_runtime_process_peak_footprint_bytes.load(Relaxed),
+        chimi_runtime_process_peak_fragment_footprint_bytes.load(Relaxed),
+    ))
 }
 
 /// Raises `peak` to `value` if it is lower.
@@ -455,8 +487,7 @@ unsafe fn profile_count(rows: *mut ProfileRow, heap: *const RuntimeHeap, bytes: 
 /// `heap` is the running fiber's heap.
 #[inline(always)]
 unsafe fn profiled(heap: *const RuntimeHeap, bytes: usize, result: *mut u8) -> *mut u8 {
-    // SAFETY: a global of runtime.c.
-    let rows = unsafe { chimi_runtime_profile_rows.load(Relaxed) };
+    let rows = chimi_runtime_profile_rows.load(Relaxed);
     if rows.is_null() {
         return result;
     }

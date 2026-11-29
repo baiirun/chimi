@@ -8,10 +8,10 @@ use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
 use crate::eval::{callable_value, construct_value, find_function, slot, string_bytes, string_text};
-use crate::heap::allocator::{allocate, current_carrier};
+use crate::heap::allocator::{allocate, chimi_runtime_static_area, current_carrier};
 use crate::heap::fragment::set_kind;
 use crate::heap::layout::{
-    AllocationArea, AllocationKind, CallableKind, ConstantKind, ConstantValue, Decimal, Environment, Field, MapNode, Node,
+    AllocationKind, CallableKind, ConstantKind, ConstantValue, Decimal, Environment, Field, MapNode, Node,
     Trace, Value, ValueKind,
 };
 use crate::heap::list;
@@ -31,8 +31,6 @@ unsafe extern "C" {
     static CHIMI_CONSTANT_VALUE_COUNT: u32;
     static CHIMI_IDS: [u32; 0];
     static CHIMI_NODES: [Node; 0];
-    /// The area static values live in (runtime.c).
-    static mut chimi_runtime_static_area: AllocationArea;
     fn chimi_runtime_bind_requirement_v1(environment: *mut Environment, name: *const core::ffi::c_char, value: *mut Value);
 }
 

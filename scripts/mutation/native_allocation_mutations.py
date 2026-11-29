@@ -13,6 +13,7 @@ CRATE = "compiler/chimi"
 # The core node evaluators, `invoke` and the node frame are Rust since
 # CHI-305 step 5, phase 7.
 EVAL = "../../runtime/chimi-runtime/src/eval.rs"
+STANDARD = "../../runtime/chimi-runtime/src/intrinsics/standard.rs"
 
 R = "runtime/native/runtime.c"
 
@@ -29,14 +30,13 @@ MUTATIONS = [
      "                eval.environment = clone_environment(incoming, true, false);\n")],
    ["language"], "an_inner_block_binding", EVAL),
  m("shared values live in the current area",
-   [("    carrier->fiber.target = &static_area;\n    ChimiValue *value = new_value(index == 0 ? VALUE_VOID : VALUE_BOOLEAN);",
-     "    ChimiValue *value = new_value(index == 0 ? VALUE_VOID : VALUE_BOOLEAN);")],
-   ["language"], "booleans_stay_booleans"),
+   [("        (*here).fiber.target = &raw mut chimi_runtime_static_area;\n", "")],
+   ["language"], "booleans_stay_booleans", STANDARD),
  m("the stack array holds one subject fewer than the bound",
    [("            MATCH_STACK_SUBJECTS];", "            MATCH_STACK_SUBJECTS - 1];")],
    ["language"], "a_match_reads_every_one", EVAL),
  m("True and False share one value",
-   [("static ChimiValue *boolean_value(bool raw) { return shared_value(raw ? 2 : 1); }",
-     "static ChimiValue *boolean_value(bool raw) { return shared_value(raw ? 1 : 1); }")],
-   ["language"], "booleans_stay_booleans"),
+   [("    unsafe { shared_value(if raw { 2 } else { 1 }) }",
+     "    unsafe { shared_value(if raw { 1 } else { 1 }) }")],
+   ["language"], "booleans_stay_booleans", STANDARD),
 ]
