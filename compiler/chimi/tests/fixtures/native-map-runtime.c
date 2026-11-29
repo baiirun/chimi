@@ -112,7 +112,21 @@ static void test_scrambled_changes_keep_the_invariant(bool mirrored) {
   CHECK(map_size(map) == COUNT / 2, "%" PRId64 " keys left", map_size(map));
 }
 
+/* Removing the root takes the least key of its right subtree, so each removal
+   shortens that subtree's leftmost path, which must rebalance on the way up.
+   The invariant holds after each removal. */
+static void test_removing_the_root_keeps_the_invariant(void) {
+  enum { COUNT = 512 };
+  MapNode *map = NULL;
+  for (int64_t key = 0; key < COUNT; ++key) map = map_put_node(map, integer_value(key), void_value());
+  while (map) {
+    map = map_remove_node(map, map->key);
+    check_avl(map, -1, COUNT);
+  }
+}
+
 int main(void) {
+  test_removing_the_root_keeps_the_invariant();
   test_scrambled_changes_keep_the_invariant(false);
   test_scrambled_changes_keep_the_invariant(true);
   for (int ascending = 0; ascending < 2; ++ascending) {

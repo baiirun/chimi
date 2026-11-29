@@ -3475,6 +3475,22 @@ mod tests {
         }
     }
 
+    /// Removing the root takes the least key of its right subtree, so each
+    /// removal shortens that subtree's leftmost path, which must rebalance on
+    /// the way up. The invariant holds after each removal.
+    #[test]
+    fn removing_the_root_keeps_every_map_node_balanced() {
+        const COUNT: i64 = 512;
+        let mut map = RuntimeMap::default();
+        for value in 0..COUNT {
+            map = map.put(RuntimeValue::Integer(value), RuntimeValue::Void, &order);
+        }
+        while let Some(root) = map.root.clone() {
+            map = map.remove(&root.key, &order).expect("the root's key is held");
+            check_avl(map.root.as_deref(), -1, COUNT);
+        }
+    }
+
     /// Nesting depth for the teardown tests: far more levels than `SMALL_STACK` holds
     /// frames, so freeing or writing that recurses once per level overflows it.
     const DEPTH: usize = 100_000;
