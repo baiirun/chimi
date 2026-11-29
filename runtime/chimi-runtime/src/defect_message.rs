@@ -10,42 +10,40 @@ use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 use core::ptr;
 
-unsafe extern "C" {
-    fn chimi_runtime_exhausted_memory() -> !;
-}
+use crate::process_end::chimi_runtime_exhausted_memory;
 
 const NUL_FORM: [u8; 2] = [0xc0, 0x80];
 
-/// A copy of `message` outside every heap, with each U+0000 in its stored
-/// form: a control's message is not traced, and a loop region or a child
-/// task's heap may be freed while the defect it ended with is still read.
-pub fn lasting(message: &[u8]) -> *const c_char {
-    let nuls = message.iter().filter(|&&byte| byte == 0).count();
-    let length = message.len() + nuls;
-    // SAFETY: a plain allocation; failure exits.
-    let copy = unsafe { libc::malloc(length + 1) }.cast::<u8>();
-    if copy.is_null() {
-        // SAFETY: exits.
-        unsafe { chimi_runtime_exhausted_memory() }
+/// `message` with each U+0000 in its stored form.
+pub fn stored_form(message: &[u8]) -> Cow<'_, [u8]> {
+    if !message.contains(&0) {
+        return Cow::Borrowed(message);
     }
-    // SAFETY: the block holds `length` bytes and the terminator.
-    unsafe {
-        if nuls == 0 {
-            ptr::copy_nonoverlapping(message.as_ptr(), copy, length);
+    let mut stored = Vec::with_capacity(message.len() + 2);
+    for &byte in message {
+        if byte == 0 {
+            stored.extend_from_slice(&NUL_FORM);
         } else {
-            let mut at = 0;
-            for &byte in message {
-                if byte == 0 {
-                    *copy.add(at) = NUL_FORM[0];
-                    *copy.add(at + 1) = NUL_FORM[1];
-                    at += 2;
-                } else {
-                    *copy.add(at) = byte;
-                    at += 1;
-                }
-            }
+            stored.push(byte);
         }
-        *copy.add(length) = 0;
+    }
+    Cow::Owned(stored)
+}
+
+/// A copy of `message` outside every heap, in its stored form: a control's
+/// message is not traced, and a loop region or a child task's heap may be
+/// freed while the defect it ended with is still read.
+pub fn lasting(message: &[u8]) -> *const c_char {
+    let stored = stored_form(message);
+    // SAFETY: a plain allocation; failure exits.
+    let copy = unsafe { libc::malloc(stored.len() + 1) }.cast::<u8>();
+    if copy.is_null() {
+        chimi_runtime_exhausted_memory();
+    }
+    // SAFETY: the block holds the stored bytes and the terminator.
+    unsafe {
+        ptr::copy_nonoverlapping(stored.as_ptr(), copy, stored.len());
+        *copy.add(stored.len()) = 0;
     }
     copy.cast()
 }
@@ -53,7 +51,7 @@ pub fn lasting(message: &[u8]) -> *const c_char {
 /// The bytes of a defect message, each stored U+0000 read back.
 ///
 /// # Safety
-/// `message` is a C string.
+/// `message` is a C string that outlives `'a`.
 pub unsafe fn bytes<'a>(message: *const c_char) -> Cow<'a, [u8]> {
     // SAFETY: the caller's contract.
     let stored = unsafe { CStr::from_ptr(message) }.to_bytes();

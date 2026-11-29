@@ -18,7 +18,6 @@ extern crate alloc;
 mod binding;
 pub mod console;
 pub mod decimal;
-pub mod defect_message;
 mod decimal_abi;
 pub mod duration;
 mod duration_abi;
@@ -28,6 +27,8 @@ pub mod carriers;
 pub mod constants;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod counted_handles;
+#[cfg(all(feature = "runtime-c", unix))]
+pub mod defect_message;
 #[cfg(all(feature = "runtime-c", unix))]
 pub mod eval;
 #[cfg(all(feature = "runtime-c", unix))]

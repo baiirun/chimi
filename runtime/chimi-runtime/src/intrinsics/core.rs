@@ -3,7 +3,6 @@
 //! defect messages match it. Every value is allocated in the order
 //! `runtime.c` allocated it, so memory reports do not change.
 
-use core::ffi::c_char;
 use core::ptr;
 
 use super::message::Message;
@@ -15,11 +14,6 @@ use crate::heap::list;
 use crate::heap::values::{integer_value, text_value};
 use crate::text_abi::utf8;
 use crate::{graphemes, text};
-
-unsafe extern "C" {
-    /// Prints "Chimi runtime exhausted memory" and exits 70.
-    fn chimi_runtime_exhausted_memory() -> !;
-}
 
 /// The bytes of a Text value.
 ///
@@ -74,11 +68,6 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     (!found.is_null()).then(|| unsafe { found.cast::<u8>().offset_from(haystack.as_ptr()) } as usize)
 }
 
-/// A defect message that keeps every byte of `message` (`defect_message`).
-pub(super) fn lasting_message(message: &[u8]) -> *const c_char {
-    crate::defect_message::lasting(message)
-}
-
 /// An empty List.
 ///
 /// # Safety
@@ -103,7 +92,7 @@ pub unsafe fn core_operation(intrinsic: u32, arguments: &[*mut Value], call_node
         };
         let texts = |count: usize| arguments.len() == count && arguments.iter().all(|&value| (*value).kind == K::TEXT);
         match intrinsic {
-            Intrinsic::DEBUG_CRASH if kinds(&[K::TEXT]) => defect_with(lasting_message(bytes_of(arguments[0])), node),
+            Intrinsic::DEBUG_CRASH if kinds(&[K::TEXT]) => defect_with(crate::defect_message::lasting(bytes_of(arguments[0])), node),
             Intrinsic::OPTION_UNWRAP_OR_FAIL if arguments.len() == 2 && (*arguments[0]).kind == K::CONSTRUCTED => {
                 let option = (*arguments[0]).payload.constructed;
                 if option.length == 1 { success((*option.fields).value) } else { failure(arguments[1]) }
