@@ -177,6 +177,7 @@ fn run_with_signal(
         carriers: 0,
         carrier_enter: None,
         carrier_context: ptr::null_mut(),
+        release_abandoned_heap: None,
     };
     let outcome = unsafe { process_abi::chimi_scheduler_run(&config) };
     (outcome, SEEN.with(|seen| seen.borrow().clone()))

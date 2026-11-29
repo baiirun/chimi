@@ -152,6 +152,7 @@ fn execute_once(entry: ChimiFiberEntry, through: Entry) -> (SchedulerOutcome, Lo
                 carriers: 0,
                 carrier_enter: None,
                 carrier_context: ptr::null_mut(),
+                release_abandoned_heap: None,
             };
             unsafe { process_abi::chimi_scheduler_run(&config) }
         }
@@ -873,6 +874,7 @@ fn run_releasing_nested(entry: ChimiFiberEntry) -> Log {
         carriers: 0,
         carrier_enter: None,
         carrier_context: ptr::null_mut(),
+        release_abandoned_heap: None,
     };
     let outcome = unsafe { process_abi::chimi_scheduler_run(&config) };
     assert_eq!(

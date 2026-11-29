@@ -221,6 +221,7 @@ fn run_on(entry: ChimiFiberEntry, clock_mode: u32) -> (SchedulerOutcome, Vec<i64
         carriers: 0,
         carrier_enter: None,
         carrier_context: ptr::null_mut(),
+        release_abandoned_heap: None,
     };
     let outcome = unsafe { process_abi::chimi_scheduler_run(&config) };
     (outcome, SEEN.with(|seen| seen.borrow().clone()))

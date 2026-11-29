@@ -333,6 +333,40 @@ static void test_destroying_heaps_and_unadopted_fragments_frees_everything(void)
   CHECK(carrier->heap_totals.live_heaps == before.live_heaps, "heaps leaked");
 }
 
+/* CHI-284: a heap abandoned with regions still open, as a fiber the scheduler
+   gives up on leaves it, frees everything those regions hold too: young chunk
+   values, a large young allocation, survivors of an earlier pass, a fragment
+   adopted in a pass, and a nested region's values. */
+static void test_abandoning_a_heap_with_open_regions_frees_everything(void) {
+  HeapTotals before = carrier->heap_totals;
+  RuntimeHeap *sender = heap_create(), *heap = heap_create();
+  RuntimeHeap *previous = enter(sender);
+  RuntimeFragment *message = copy_value(pair(int_value(7), int_value(8)));
+  enter(heap);
+  (void)pair(int_value(1), int_value(2));
+  AllocationScope outer, inner;
+  allocation_scope_begin(&outer);
+  ChimiValue *state = pair(int_value(3), int_value(4));
+  CHECK(allocation_scope_collect(&outer, &state, NULL) == HEAP_OK, "outer pass");
+  CHECK(outer.survivors.count > 0, "the pass kept no survivors");
+  (void)pair(int_value(5), int_value(6));
+  (void)allocate(YOUNG_CHUNK_LARGEST * 2, 1);
+  CHECK(outer.young.count > 0, "the large allocation is not on the young list");
+  CHECK(owner_of(adopt_value(message)) == heap, "the message was not adopted here");
+  CHECK(outer.adopted != NULL, "the message did not join the pass");
+  allocation_scope_begin(&inner);
+  (void)pair(int_value(9), int_value(10));
+  enter(previous);
+  heap_abandon(heap);
+  heap_destroy(sender);
+  CHECK(carrier->heap_totals.live_allocations == before.live_allocations, "%" PRId64 " allocations leaked",
+        carrier->heap_totals.live_allocations - before.live_allocations);
+  CHECK(carrier->heap_totals.footprint_bytes == before.footprint_bytes, "%" PRId64 " bytes leaked",
+        carrier->heap_totals.footprint_bytes - before.footprint_bytes);
+  CHECK(carrier->heap_totals.live_fragments == before.live_fragments, "fragments leaked");
+  CHECK(carrier->heap_totals.live_heaps == before.live_heaps, "heaps leaked");
+}
+
 /* Port requirement (Task.result adoption): copying a fragment into a heap leaves it
    intact, so every call gets its own copy, including one inside a pass that a later
    pass reclaims. */
@@ -650,6 +684,7 @@ int main(int argc, char **argv) {
   test_copying_preserves_sharing();
   test_a_pointer_into_another_heap_is_reported_not_followed();
   test_destroying_heaps_and_unadopted_fragments_frees_everything();
+  test_abandoning_a_heap_with_open_regions_frees_everything();
   test_a_fragment_copies_into_a_heap_without_being_consumed();
   test_a_copy_of_a_window_copies_only_the_window();
   test_queued_small_messages_cost_bytes_proportional_to_their_size();

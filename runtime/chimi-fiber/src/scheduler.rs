@@ -305,6 +305,11 @@ pub type ValueCopy = unsafe extern "C" fn(*mut c_void, i64) -> i64;
 /// `ChimiTaskContextRelease` in `include/chimi_fiber.h`.
 pub type TaskContextRelease = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
+/// Frees the heap of a fiber the scheduler abandons, on that fiber's carrier
+/// thread right after the resume in which it parked again. See
+/// `ChimiAbandonedHeapRelease` in `include/chimi_fiber.h`.
+pub type AbandonedHeapRelease = unsafe extern "C" fn(*mut c_void);
+
 /// Why a channel request broke the capability contract. See
 /// `ChimiCapabilityViolation` in `include/chimi_fiber.h`.
 pub const VIOLATION_WRONG_OWNER: u32 = 1;
@@ -785,6 +790,9 @@ pub struct SchedulerOptions {
     /// Called once for the context of every task a `REQUEST_TASK_START`
     /// started whose entry never runs.
     pub release_task_context: Option<TaskContextRelease>,
+    /// Called once for every fiber the scheduler abandons
+    /// (`Scheduler::abandon_parked_fiber`).
+    pub release_abandoned_heap: Option<AbandonedHeapRelease>,
     pub release_context: *mut c_void,
     /// Called once for every channel capability violation, with
     /// `violation_context`, when the scheduler defects the violating task.
@@ -804,6 +812,7 @@ impl SchedulerOptions {
             release_channel_value: None,
             copy_channel_value: None,
             release_task_context: None,
+            release_abandoned_heap: None,
             release_context: std::ptr::null_mut(),
             capability_violation_report: None,
             violation_context: std::ptr::null_mut(),
@@ -957,6 +966,7 @@ struct KernelConfig {
     release_task_value: Option<(ValueRelease, *mut c_void)>,
     release_channel_value: Option<(ValueRelease, *mut c_void)>,
     release_task_context: Option<(TaskContextRelease, *mut c_void)>,
+    release_abandoned_heap: Option<(AbandonedHeapRelease, *mut c_void)>,
     capability_violation_report: Option<(CapabilityViolationReport, *mut c_void)>,
 }
 
@@ -1000,6 +1010,7 @@ impl Scheduler {
             release_channel_value,
             copy_channel_value,
             release_task_context,
+            release_abandoned_heap,
             release_context,
             capability_violation_report,
             violation_context,
@@ -1044,6 +1055,7 @@ impl Scheduler {
                 release_task_value: release_task_value.map(|release| (release, release_context)),
                 release_channel_value: release_channel_value.map(|release| (release, release_context)),
                 release_task_context: release_task_context.map(|release| (release, release_context)),
+                release_abandoned_heap: release_abandoned_heap.map(|release| (release, release_context)),
                 capability_violation_report: capability_violation_report
                     .map(|report| (report, violation_context)),
             },
@@ -3042,6 +3054,25 @@ impl Scheduler {
         self.end_after_unwind(task, outcome, &cleanup);
     }
 
+    /// Abandons `task`'s fiber, which parked again where it may not (while
+    /// forced, or while its cancellation unwound): its request is never
+    /// served. A parked fiber cannot be destroyed (destruction unwinds
+    /// through C and aborts), so it is forgotten with its stack, after the
+    /// host frees its heap. Called right after the resume in which it parked,
+    /// on the carrier that ran it, before another fiber resumes there, which
+    /// is what the hook relies on to find the heap
+    /// (`ChimiAbandonedHeapRelease`).
+    fn abandon_parked_fiber(&mut self, task: TaskId) {
+        if let Some((release, context)) = self.config.release_abandoned_heap {
+            // SAFETY: the configuring caller keeps the hook and its context
+            // valid until execution returns; the fiber is forgotten next, so
+            // the hook runs once for it.
+            unsafe { release(context) };
+        }
+        let record = self.tasks.get_mut(&task).expect("abandoned task");
+        std::mem::forget(record.fiber.take());
+    }
+
     /// Releases the specification contexts of `request` if it is a start
     /// whose fiber is being abandoned while parked on it: the start was
     /// issued, so its contexts are the scheduler's, and it will never be
@@ -3115,12 +3146,10 @@ impl Scheduler {
     /// context, cancels its children and root supervisors, and publishes its
     /// terminal once they are done.
     fn end_drained(&mut self, task: TaskId, cleanup_parked: bool) {
-        let record = self.tasks.get_mut(&task).expect("draining task");
         if cleanup_parked {
-            // Cleanup parked again. A parked fiber cannot be destroyed
-            // (destruction unwinds through C and aborts), so it is abandoned.
-            std::mem::forget(record.fiber.take());
+            self.abandon_parked_fiber(task);
         }
+        let record = self.tasks.get_mut(&task).expect("draining task");
         record.fiber = None;
         let unrun_context = std::mem::replace(&mut record.entry_context, std::ptr::null_mut());
         self.release_task_context(unrun_context);

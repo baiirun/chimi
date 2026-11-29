@@ -261,6 +261,117 @@ test "a forced reader leaves the pipe usable" {
     );
 }
 
+/// CHI-284: a forced process body that parks again in a binding call is
+/// abandoned, and its heap goes with it, so a connection no other value names
+/// closes then rather than at the program's end, also when the value is in a
+/// loop pass the body never finished. The body's own probe pipe keeps it
+/// waiting until it is forced; the peer then reads the end of input. Were the
+/// heap kept, the read would time out.
+#[test]
+fn an_abandoned_forced_body_closes_the_handles_its_values_name() {
+    let source = format!(
+        "{IMPORTS}import std/net as Net
+import std/net.{{Network}}
+import std/process as Process
+import std/process.{{Inbox}}
+import std/resource as Resource
+import std/stream as Stream
+import std/supervisor as Supervisor
+{}",
+        r#"
+enum Message {
+  Ping
+}
+
+// Waits in a read on a pipe of its own that nothing writes to, until the
+// body's stop forces it.
+fn wait_to_be_forced() -> Void {
+  let own = BindingProbe.open()
+  let _ = Result.capture(fn() { BindingProbe.read(own) })
+  Void
+}
+
+// A handoff body that keeps its connection in a value while it waits.
+fn holder_spec() {
+  Process.handoff_spec(fn(inbox: Inbox<Message>, connection: Net.Connection) {
+    wait_to_be_forced()
+    let _ = Net.local_address(connection)
+    Void
+  }, 1, Duration.milliseconds(20))
+}
+
+// A handoff body that accepts the connection inside a loop pass and waits in
+// that pass, so the connection's value is in the pass's open region.
+fn accepting_spec() {
+  Process.handoff_spec(fn(inbox: Inbox<Message>, listener: Net.Listener) {
+    let _ = loop pass = 0 {
+      let server = Net.accept(listener)
+      wait_to_be_forced()
+      let _ = Net.local_address(server)
+      break pass
+    }
+    Void
+  }, 1, Duration.milliseconds(20))
+}
+
+// What the client end reads after the body holding the server end is
+// forced and abandoned.
+fn read_after_stop(root: Supervisor.Running, client: Net.Connection) -> Text needs { clock: Clock.Clock } {
+  Clock.sleep(Duration.milliseconds(20))
+  Supervisor.stop(root)
+  Result.capture(fn() {
+    Task.timeout(fn() { Stream.read(Net.reader(client)) }, Duration.seconds(5))
+  }) |> Debug.render
+}
+
+fn new_root() -> Supervisor.Running {
+  Supervisor.start(Supervisor.policy([], 1, Supervisor.restarts(0, Duration.seconds(1))))
+}
+
+// Hands the server end of a connection to the body.
+fn connection_held() -> Text needs { network: Network, clock: Clock.Clock } {
+  let root = new_root()
+  Resource.scoped(fn() { Net.listen("127.0.0.1", 0) }, Net.close_listener, fn(listener) {
+    let port = Net.port(Net.listener_address(listener))
+    Resource.scoped(fn() { Net.connect("127.0.0.1", port) }, Net.close, fn(client) {
+      let holder = Task.start(fn() {
+        let server = Net.accept(listener)
+        let _ = Result.capture(fn() { Supervisor.start_handoff(root, holder_spec(), server) })
+        Void
+      })
+      Task.result(holder)
+      read_after_stop(root, client)
+    })
+  })
+}
+
+// Hands the listener to the body, which accepts the connection itself.
+fn connection_accepted_in_a_pass() -> Text needs { network: Network, clock: Clock.Clock } {
+  let root = new_root()
+  let listener = Net.listen("127.0.0.1", 0)
+  let port = Net.port(Net.listener_address(listener))
+  let _ = Result.capture(fn() { Supervisor.start_handoff(root, accepting_spec(), listener) })
+  Resource.scoped(fn() { Net.connect("127.0.0.1", port) }, Net.close, fn(client) {
+    read_after_stop(root, client)
+  })
+}
+
+test "an abandoned body's connection closes" {
+  let outcome = connection_held() using { network: Net.host_for_tests() }
+  outcome |> Test.assert_equal("Result.Ok(None)")
+}
+
+test "a connection in an abandoned body's open loop pass closes" {
+  let outcome = connection_accepted_in_a_pass() using { network: Net.host_for_tests() }
+  outcome |> Test.assert_equal("Result.Ok(None)")
+}
+"#
+    );
+    let run = Scratch::new("abandoned-heap", &source).chimi(&["test", "cases.chimi", "--clock=real"]);
+    assert_eq!(run.status, Some(0), "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("2 passed, 0 failed"), "{}", run.stdout);
+}
+
 /// The build report of the test build in `scratch`.
 fn build_report(scratch: &Scratch) -> String {
     std::fs::read_to_string(scratch.path().join("target/chimi/cases/test/build.json"))
